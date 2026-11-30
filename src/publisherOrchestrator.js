@@ -5,6 +5,7 @@ import { prepareProductionDraft } from "./productionArticle.js";
 import { evaluateAutopilotEligibility, autopilotRequiredChecks } from "./blogEligibility.js";
 import { stableId } from "./identity.js";
 import { editorialFailures } from "./editorialRicos.js";
+import { articlePlanFailures, qualifyDiscovery } from "./qualifiedDiscovery.js";
 
 const allowedModes = new Set(["readiness", "monitored_trial", "full"]);
 
@@ -28,6 +29,7 @@ export async function runPublisherPipeline({
   now = new Date(), generate, persistEvent = async () => ({ created: false }), persistExecution = async () => ({ created: false }),
   publish = null, monthlyRecords = [], slotRecords = [], exploratoryAttemptsThisMonth = 0, runtimeHealth = {},
   requireEditorial = false,
+  discoveryInventoryComplete = false, trialArticleId = null,
 } = {}) {
   if (!allowedModes.has(mode)) throw new Error("PUBLISHER_MODE_INVALID");
   // Readiness runs may be repeated while validating production. Keep each audit
@@ -35,12 +37,20 @@ export async function runPublisherPipeline({
   // duplicate slot invocations reconcile to the same execution.
   const executionIdentityTime = mode === "readiness" ? now.toISOString() : now.toISOString().slice(0, 13);
   const executionId = stableId("seo-publisher-execution", { sourceFingerprint, mode, at: executionIdentityTime });
-  const discovered = discoverOpportunities({ evidence, existingContent, sourceFingerprint, evaluatedAt: now.toISOString() });
+  const evaluatedAt = now.toISOString();
+  const discovered = [
+    ...discoverOpportunities({ evidence, existingContent, sourceFingerprint, evaluatedAt }),
+    ...(discoveryInventoryComplete ? qualifyDiscovery({ evidence, existingContent, assets, sourceFingerprint, evaluatedAt, inventoryComplete: true }) : []),
+  ];
   for (const candidate of discovered) await persistEvent({ executionId, candidateId: candidate.id, state: candidate.state, reason: candidate.reason, candidate, at: now.toISOString() });
   const selection = selectAutopilotTopics({ opportunities: discovered, publishedTopics: existingContent.map((item) => item.title), now, maximum: 6, exploratoryMaximum: 2 });
   const candidate = selection.selected[0] || null;
   if (!candidate) {
     const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "no_eligible_candidate", discoveredCount: discovered.length, eligibleCount: 0, writesToWix: 0, candidates: discovered };
+    await persistExecution(result); return result;
+  }
+  if (mode === "monitored_trial" && trialArticleId && candidate.stableArticleId !== trialArticleId) {
+    const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "trial_candidate_changed", discoveredCount: discovered.length, eligibleCount: 0, writesToWix: 0 };
     await persistExecution(result); return result;
   }
   if (typeof generate !== "function") throw new Error("PUBLISHER_GENERATOR_REQUIRED");
@@ -52,14 +62,15 @@ export async function runPublisherPipeline({
     await persistExecution(result); return result;
   }
   const draft = prepareProductionDraft(generation.article, candidate, existingContent);
-  const editorialErrors = requireEditorial ? editorialFailures(draft.editorial) : [];
+  const editorialErrors = requireEditorial ? [...editorialFailures(draft.editorial), ...articlePlanFailures(generation.article, candidate)] : [];
   if (draft.validation?.valid !== true || editorialErrors.length) {
     await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: [...(draft.validation?.errors || []), ...editorialErrors], draft, generationUsage: generation.usage || null, at: now.toISOString() });
     const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "draft_validation_failed", discoveredCount: discovered.length, eligibleCount: 0, generationUsage: generation.usage || null, writesToWix: 0 };
     await persistExecution(result); return result;
   }
   const eligibleAssets = requireEditorial ? assets.filter(a=> a.rightsVerified === true && a.width >= 900 && a.width / a.height >= 1.25 && a.width / a.height <= 2.5 && a.altText) : assets;
-  const image = selectApprovedAsset(eligibleAssets, { topicTags: [candidate.category, "dj-equipment", "event-preparation"] });
+  const preferred = candidate.imageTags?.length ? eligibleAssets.filter(a => a.tags?.some(tag => candidate.imageTags.includes(tag))) : eligibleAssets;
+  const image = selectApprovedAsset(preferred, { topicTags: candidate.imageTags || [candidate.category, "dj-equipment", "event-preparation"] });
   const enriched = {
     ...candidate, id: candidate.id, stableArticleId: candidate.stableArticleId, contentFingerprint: draft.contentFingerprint,
     checks: checksFor(draft), opportunityEvidenceStrength: candidate.evidenceStrength, evidenceEvaluatedAt: candidate.evidenceEvaluatedAt,

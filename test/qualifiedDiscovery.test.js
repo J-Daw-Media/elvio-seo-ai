@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { articlePlanFailures, qualifyDiscovery } from "../src/qualifiedDiscovery.js";
+import { selectAutopilotTopics } from "../src/blogTopicSelection.js";
+import { researchedBriefs } from "../src/discoveryBriefs.js";
+import { loadBundledCreativeStudioRegistry } from "../src/creativeStudioProduction.js";
+import { runPublisherPipeline } from "../src/publisherOrchestrator.js";
+import { runProductionPublisher } from "../src/productionPublisherJob.js";
+
+const now = new Date("2026-12-03T09:05:00Z");
+const gsc = { source:"google_search_console", id:"gsc-corp", keyword:"dj personeelsfeest", landingPage:"https://www.djelvio.nl/bedrijfsfeest", measurementPeriod:{endDate:"2026-11-28"}, metrics:{impressions:18, clicks:0} };
+const ga = { source:"ga4", id:"ga-corp", landingPage:"/bedrijfsfeest?ignored=1", measurementPeriod:{endDate:"2026-11-28"}, metrics:{channel:"Organic Search", sessions:2} };
+const old = { id:"old", title:"De juiste muziek voor een bedrijfsfeest", slug:"muziek-voor-een-bedrijfsfeest", headings:["Muziek", "Tips voor eventplanners"], body:"Op een bedrijfsfeest volgt er soms een speech. Daarna draait de DJ muziek." };
+const assets = loadBundledCreativeStudioRegistry();
+const fixture = { evidence:[gsc,gsc,ga], existingContent:[old], assets, sourceFingerprint:"live-fixture", evaluatedAt:now.toISOString(), inventoryComplete:true };
+const corporate = records => records.find(x => x.opportunityType === "new_article" && x.category === "corporate");
+
+test("distinct narrow planning intent survives generic neighbouring content and adds no invented exact demand", () => {
+  const found = qualifyDiscovery(fixture);
+  const brief = corporate(found);
+  assert.equal(brief.state, "eligible_for_generation");
+  assert.equal(brief.firstPartyImpressions, 18);
+  assert.equal(brief.relatedQueries[0].scope, "related_service_not_exact_article_demand");
+  assert.equal(brief.adjacentPages[0].strength, "adjacent");
+  assert.equal(brief.approvedImagery[0], "pexels-17722679-v1");
+  const commercial = found.find(r => r.opportunityType === "commercial_landing_page");
+  assert.equal(commercial.organicSessions, 2);
+  assert.equal(commercial.state, "owner_approval_required");
+  assert.equal(selectAutopilotTopics({opportunities:found, now}).selected.length, 1);
+});
+
+test("existing same-intent how-to content holds the new article regardless of its different title words", () => {
+  const competing = {...old, headings:["De overdracht tijdens het draaiboek", "Muziek"], body:"Bedrijfsfeest: test de microfoon tijdens de soundcheck en spreek af wie het sein voor de speech geeft."};
+  const brief = corporate(qualifyDiscovery({...fixture, existingContent:[competing]}));
+  assert.equal(brief.state, "existing_page_optimization_recommended");
+  assert.equal(brief.existingContentOverlap.id, "old");
+});
+
+test("paid traffic, stale/future or wrong-page rows, expired research, incomplete inventory and wrong imagery cannot qualify", () => {
+  for (const patch of [
+    {evidence:[{...gsc,source:"google_ads_read_only"},ga]},
+    {evidence:[{...gsc,measurementPeriod:{endDate:"2026-09-01"}},ga]},
+    {evidence:[{...gsc,measurementPeriod:{endDate:"2026-12-20"}},ga]},
+    {evidence:[{...gsc,landingPage:"https://example.com/bedrijfsfeest"},ga]},
+    {evidence:[{...gsc,keyword:"muziek"},ga]},
+    {briefs:[{...researchedBriefs[0],reviewedAt:"2026-09-01"}]},
+    {briefs:[{...researchedBriefs[0],sources:Array(2).fill(researchedBriefs[0].sources[0])}]},
+    {inventoryComplete:false},
+    {assets:assets.filter(a=>!a.tags.includes("microphone"))},
+  ]) {
+    assert.notEqual(corporate(qualifyDiscovery({...fixture,...patch})).state, "eligible_for_generation");
+  }
+});
+
+test("a missing or changed trial topic cannot fall through to generation or publish", async () => {
+  const off = await runProductionPublisher({ now, env:{ BLOG_AUTOPILOT_MODE:"monitored_trial", BLOG_AUTOPILOT_KILL_SWITCH:"false", BLOG_AUTOPILOT_TRIAL_SLOT_KEY:"2026-12:day-03" }, tokenProvider:()=>assert.fail("unbound trial must do no I/O") });
+  assert.equal(off.reason,"unarmed_or_outside_exact_trial_slot");
+  const result = await runPublisherPipeline({ ...fixture, now, discoveryInventoryComplete:true, mode:"monitored_trial", killSwitch:false,
+    trialArticleId:"seo-article:unexpected", generate:()=>assert.fail("trial cannot substitute another topic"),
+    publish:()=>assert.fail("trial cannot publish another topic")
+  });
+  assert.equal(result.reason,"trial_candidate_changed");
+  assert.equal(result.writesToWix,0);
+});
+
+test("a generated generic corporate playlist is not the researched handoff checklist", () => {
+  const brief = corporate(qualifyDiscovery(fixture));
+  assert.deepEqual(articlePlanFailures({title:"Muziek voor een bedrijfsfeest",sections:[{heading:"Kies een sfeer",paragraphs:["Draai popmuziek na de speech."]}]},brief), ["article_drifted_from_distinct_intent"]);
+  assert.deepEqual(articlePlanFailures({title:"Van speech naar dansvloer",sections:[{heading:"Spreek de taakverdeling af",paragraphs:["De organisator, locatie en DJ testen de microfoon. Spreek af wie na de speech het sein geeft."]}]},brief), []);
+});
