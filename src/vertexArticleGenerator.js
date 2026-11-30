@@ -29,7 +29,7 @@ export function createVertexGenerationClient({ projectId, accessTokenProvider, f
     const endpoint = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/${defaults.location}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
     const response = await fetchImpl(endpoint, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(defaults.requestTimeoutMs),
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: promptFor(opportunity, opportunity.approvedBusinessFacts || []) + (rejectionCodes.length ? `\nCorrigeer: ${rejectionCodes.join(', ')}.` : '') }] }], generationConfig: { responseMimeType: "application/json", responseSchema, temperature: defaults.temperature, maxOutputTokens } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: promptFor(opportunity, opportunity.approvedBusinessFacts || []) + '\nGebruik voor ten minste één checklist het aparte bullets-veld van een sectie: twee tot zes concrete acties, elk maximaal 42 woorden. Zet de checklist niet als doorlopende alinea of als Markdown in een ander veld.' + (rejectionCodes.length ? `\nCorrigeer: ${rejectionCodes.join(', ')}.` : '') }] }], generationConfig: { responseMimeType: "application/json", responseSchema, temperature: defaults.temperature, maxOutputTokens } }),
     });
     if (!response.ok) throw new Error(`VERTEX_GENERATION_HTTP_${response.status}`);
     const payload = await response.json();
