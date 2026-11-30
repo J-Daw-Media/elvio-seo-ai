@@ -23,11 +23,30 @@ const article = (evidenceRef) => ({
 });
 
 test("discovery creates a real backlog and separates supported, overlap and research-pending states", () => {
-  const results = discoverOpportunities({ evidence, existingContent: [{ id: "old", title: "Muziek voor een personeelsfeest", slug: "muziek-personeelsfeest" }], sourceFingerprint: "source-1", evaluatedAt: now.toISOString() });
+  const wedding = { ...evidence[0], id: "gsc-wedding", keyword: "hoeveel uur dj bruiloft" };
+  const results = discoverOpportunities({ evidence: [...evidence, wedding], existingContent: [{ id: "old", title: "Muziek voor een personeelsfeest", slug: "muziek-personeelsfeest" }], sourceFingerprint: "source-1", evaluatedAt: now.toISOString() });
   assert.equal(results.length, 10);
   assert.ok(results.some((item) => item.state === "eligible_for_generation"));
   assert.ok(results.some((item) => item.state === "existing_page_optimization_recommended"));
   assert.ok(results.some((item) => item.state === "research_pending"));
+});
+
+test("a longer existing title about the same company-party music intent blocks both overlapping seeds before generation", async () => {
+  const events = [];
+  const result = await runPublisherPipeline({
+    evidence, sourceFingerprint: "existing-corporate-blog", now,
+    existingContent: [{ id: "existing-corporate", title: "Hoe maak je van een bedrijfsfeest een écht feest? Met de juiste muziek en sfeer", slug: "hoe-maak-je-van-een-bedrijfsfeest-een-echt-feest-met-de-juiste-muziek-en-sfeer" }],
+    generate: async () => assert.fail("existing intent must never reach generation"),
+    persistEvent: async event => events.push(event),
+  });
+  assert.equal(result.reason, "no_eligible_candidate");
+  assert.equal(result.writesToWix, 0);
+  for (const event of events.filter(e => e.candidate.category === "corporate")) {
+    assert.equal(event.state, "existing_page_optimization_recommended");
+    assert.equal(event.candidate.existingContentOverlap.id, "existing-corporate");
+    assert.equal(event.candidate.existingContentOverlap.sameIntentFacets, true);
+    assert.ok(event.candidate.existingContentOverlap.similarity < 0.45);
+  }
 });
 
 test("production entrypoint treats no eligible candidate as a successful zero-publication execution", async () => {

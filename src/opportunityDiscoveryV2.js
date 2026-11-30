@@ -16,6 +16,8 @@ export const discoverySeedsV1 = Object.freeze([
 
 const normalize = (value) => String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const tokens = (value) => new Set(normalize(value).split(/\s+/).filter((item) => item.length > 2));
+const intentFacet = term => /^(bedrijfsfeest|personeelsfeest)(en)?$/.test(term) ? "corporate-event" : term;
+const nonDistinctTerms = new Set(["dj", "hoeveel", "wanneer", "verschillende"]);
 
 function aggregateQueries(evidence = []) {
   const queries = new Map();
@@ -33,18 +35,22 @@ function aggregateQueries(evidence = []) {
 }
 
 function relevance(seed, query) {
-  const queryTokens = tokens(query.query);
-  const matched = seed.terms.filter((term) => queryTokens.has(normalize(term))).length;
-  return matched / Math.max(seed.terms.length, 1);
+  const queryFacets = new Set([...tokens(query.query)].map(intentFacet));
+  const terms = [...new Set(seed.terms.map(term => intentFacet(normalize(term))).filter(term => term && !nonDistinctTerms.has(term)))];
+  const matched = terms.filter(term => queryFacets.has(term)).length;
+  return matched >= Math.min(terms.length, 2) ? matched / Math.max(terms.length, 1) : 0;
 }
 
 function overlapsExisting(seed, existingContent = []) {
   const seedTokens = tokens(seed.topic);
+  const facets = [...new Set(seed.terms.map(term => intentFacet(normalize(term))).filter(term => term && !nonDistinctTerms.has(term)))];
   return existingContent.map((item) => {
     const other = tokens(`${item.title || ""} ${item.slug || ""}`);
     const intersection = [...seedTokens].filter((word) => other.has(word)).length;
-    return { item, similarity: intersection / Math.max(new Set([...seedTokens, ...other]).size, 1) };
-  }).sort((a, b) => b.similarity - a.similarity)[0] || { item: null, similarity: 0 };
+    const otherFacets = new Set([...other].map(intentFacet));
+    const sameIntentFacets = facets.length >= 2 && facets.every(facet => otherFacets.has(facet));
+    return { item, sameIntentFacets, similarity: intersection / Math.max(new Set([...seedTokens, ...other]).size, 1) };
+  }).sort((a, b) => Number(b.sameIntentFacets) - Number(a.sameIntentFacets) || b.similarity - a.similarity)[0] || { item: null, similarity: 0, sameIntentFacets: false };
 }
 
 export function discoverOpportunities({ evidence = [], existingContent = [], seeds = discoverySeedsV1, sourceFingerprint, evaluatedAt = new Date().toISOString() } = {}) {
@@ -54,14 +60,15 @@ export function discoverOpportunities({ evidence = [], existingContent = [], see
       .filter((query) => query.relevance >= 0.45)
       .sort((a, b) => b.relevance - a.relevance || b.impressions - a.impressions);
     const overlap = overlapsExisting(seed, existingContent);
+    const highOverlap = overlap.sameIntentFacets || overlap.similarity >= 0.45;
     const firstPartyImpressions = related.reduce((sum, item) => sum + item.impressions, 0);
     const evidenceFactors = [];
     if (related.length) evidenceFactors.push({ type: "related_first_party_search", ref: related[0].refs[0], detail: related[0].query });
     evidenceFactors.push({ type: "commercial_search_intent", ref: `intent:${seed.intent}` });
-    if (overlap.similarity < 0.45) evidenceFactors.push({ type: "site_content_gap", ref: `inventory:${sourceFingerprint || "unknown"}` });
+    if (!highOverlap) evidenceFactors.push({ type: "site_content_gap", ref: `inventory:${sourceFingerprint || "unknown"}` });
     evidenceFactors.push({ type: "distinct_editorial_value", ref: `seed:${stableId("seo-research-seed", seed)}` });
     evidenceFactors.push({ type: "verified_service_connection", ref: `service:${seed.category}` });
-    const supported = related.length > 0 && overlap.similarity < 0.45;
+    const supported = related.length > 0 && !highOverlap;
     const state = supported ? "eligible_for_generation" : related.length ? "existing_page_optimization_recommended" : "research_pending";
     const id = stableId("seo-autopilot-candidate", { topic: seed.topic, sourceFingerprint });
     return {
@@ -70,9 +77,9 @@ export function discoverOpportunities({ evidence = [], existingContent = [], see
       evidenceCategory: opportunityEvidenceCategories.exploratory, evidenceFactors,
       evidenceStrength: supported ? "sufficient" : "insufficient", firstPartyImpressions,
       relatedQueries: related.slice(0, 5).map(({ refs: _refs, landingPages, ...item }) => ({ ...item, landingPages })),
-      existingContentOverlap: overlap.item ? { id: overlap.item.id || null, title: overlap.item.title, slug: overlap.item.slug, similarity: overlap.similarity } : null,
-      cannibalizationRisk: overlap.similarity >= 0.45 ? "high" : "low",
-      existingPageBetterTarget: overlap.similarity >= 0.45,
+      existingContentOverlap: overlap.item ? { id: overlap.item.id || null, title: overlap.item.title, slug: overlap.item.slug, similarity: overlap.similarity, sameIntentFacets: overlap.sameIntentFacets } : null,
+      cannibalizationRisk: highOverlap ? "high" : "low",
+      existingPageBetterTarget: highOverlap,
       opportunityScore: Math.min(100, 45 + Math.min(25, firstPartyImpressions) + (supported ? 15 : 0)),
       evidenceEvaluatedAt: evaluatedAt, evaluatedAt, sourceFingerprint: sourceFingerprint || null,
       state, reason: supported ? "traceable_exploratory_evidence" : related.length ? "existing_content_overlap" : "first_party_evidence_missing",
