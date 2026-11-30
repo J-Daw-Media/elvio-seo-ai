@@ -7,27 +7,29 @@ export const vertexGenerationDefaults = Object.freeze({
 });
 
 const responseSchema = {
-  type: "OBJECT", required: ["title", "seoTitle", "seoDescription", "excerpt", "h1", "sections", "ctaUrl", "evidenceRefs", "unsupportedClaims"],
+  type: "OBJECT", required: ["title", "seoTitle", "seoDescription", "excerpt", "h1", "intro", "sections", "ctaHeading", "ctaSupporting", "ctaUrl", "evidenceRefs", "unsupportedClaims"],
   properties: {
     title: { type: "STRING" }, seoTitle: { type: "STRING" }, seoDescription: { type: "STRING" }, excerpt: { type: "STRING" }, h1: { type: "STRING" },
-    sections: { type: "ARRAY", minItems: 4, items: { type: "OBJECT", required: ["heading", "paragraphs"], properties: { heading: { type: "STRING" }, paragraphs: { type: "ARRAY", minItems: 1, items: { type: "STRING" } } } } },
+    intro: { type: "ARRAY", minItems: 2, maxItems: 3, items: { type: "STRING" } },
+    sections: { type: "ARRAY", minItems: 4, maxItems: 6, items: { type: "OBJECT", required: ["heading", "paragraphs"], properties: { heading: { type: "STRING" }, paragraphs: { type: "ARRAY", minItems: 1, items: { type: "STRING" } }, listHeading:{type:"STRING"}, bullets:{type:"ARRAY",maxItems:6,items:{type:"STRING"}}, perspective:{type:"BOOLEAN"} } } },
+    ctaHeading:{type:"STRING"}, ctaSupporting:{type:"STRING"},
     ctaText: { type: "STRING" }, ctaUrl: { type: "STRING" }, internalLinks: { type: "ARRAY", items: { type: "STRING" } },
     evidenceRefs: { type: "ARRAY", items: { type: "STRING" } }, unsupportedClaims: { type: "ARRAY", items: { type: "STRING" } },
   },
 };
 
 function promptFor(opportunity, facts) {
-  return `Schrijf een praktisch, professioneel Nederlands artikel voor Allround DJ Elvio.\n\nOnderwerp: ${opportunity.topic}\nZoekintentie: ${opportunity.searchIntent}\nCommercieel doel: ${opportunity.commercialObjective}\nTraceerbare evidence-ID: ${opportunity.evidence.id}\nGerelateerde echte zoekvragen: ${(opportunity.relatedQueries || []).map((item) => item.query).join("; ") || "geen"}\n\nGoedgekeurde feiten:\n${facts.map((item) => `- ${item}`).join("\n")}\n\nRegels:\n- Schrijf natuurlijk en nuttig, zonder keyword stuffing.\n- Gebruik geen prijzen, beschikbaarheid, testimonials, garanties, partnerships of aantallen boekingen.\n- Presenteer stockfotografie nooit als een echt DJ Elvio-evenement.\n- Onderscheid DJ-only van een complete drive-in alleen als mogelijkheid per aanvraag.\n- Gebruik precies de evidence-ID in evidenceRefs.\n- CTA moet verwijzen naar https://www.djelvio.nl/contact.\n- Maak vier tot zes H2-secties; de Wix-paginatitel wordt de enige H1.`;
+  return `Schrijf een praktisch, professioneel Nederlands artikel voor Allround DJ Elvio.\nOnderwerp: ${opportunity.topic}\nZoekintentie: ${opportunity.searchIntent}\nCommercieel doel: ${opportunity.commercialObjective}\nEvidence-ID voor evidenceRefs: ${opportunity.evidence.id}\nGerelateerde zoekvragen: ${(opportunity.relatedQueries || []).map(i=>i.query).join('; ') || 'geen'}\nGoedgekeurde feiten:\n${facts.map(i=>`- ${i}`).join('\n')}\n\nBegin met twee of drie korte alinea’s. Gebruik vier tot zes duidelijke secties, korte alinea’s, relevante emoji alleen waar passend, en ten minste één concrete lijst of checklist. Geef praktisch DJ-advies vanuit vakkennis (perspective=true), zonder persoonlijke belevenissen te verzinnen. Geen prijzen, kortingen, algemene beschikbaarheid, pakketten, garanties, testimonials of verzonnen ervaring. Presenteer stockfoto’s nooit als eigen evenementen. Complete drive-in met professioneel geluid en licht is het uitgangspunt; bied geen DJ-only pakket aan en verzin geen uitzonderingen. Gebruik een korte uitnodigende ctaHeading en ctaSupporting. Stel ctaUrl in op https://www.djelvio.nl/contact. De publicatielaag maakt de offerteknop. De native Wix-titel is de enige H1.`;
 }
 
 export function createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl = fetch, defaults = vertexGenerationDefaults } = {}) {
   if (!projectId || typeof accessTokenProvider !== "function") throw new Error("VERTEX_GENERATION_AUTH_REQUIRED");
-  return async ({ model = defaults.model, opportunity, maxOutputTokens = defaults.maxOutputTokens }) => {
+  return async ({ model = defaults.model, opportunity, maxOutputTokens = defaults.maxOutputTokens, rejectionCodes = [] }) => {
     const token = await accessTokenProvider();
     const endpoint = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/${defaults.location}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
     const response = await fetchImpl(endpoint, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, signal: AbortSignal.timeout(defaults.requestTimeoutMs),
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: promptFor(opportunity, opportunity.approvedBusinessFacts || []) }] }], generationConfig: { responseMimeType: "application/json", responseSchema, temperature: defaults.temperature, maxOutputTokens } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: promptFor(opportunity, opportunity.approvedBusinessFacts || []) + (rejectionCodes.length ? `\nCorrigeer: ${rejectionCodes.join(', ')}.` : '') }] }], generationConfig: { responseMimeType: "application/json", responseSchema, temperature: defaults.temperature, maxOutputTokens } }),
     });
     if (!response.ok) throw new Error(`VERTEX_GENERATION_HTTP_${response.status}`);
     const payload = await response.json();
@@ -44,9 +46,9 @@ export function estimateGenerationCost(usage = {}, defaults = vertexGenerationDe
   return Number((((Number(usage.promptTokenCount || 0) * defaults.inputUsdPerMillionTokens) + (Number(usage.candidatesTokenCount || 0) * defaults.outputUsdPerMillionTokens)) / 1_000_000).toFixed(6));
 }
 
-export async function generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider, projectId, fetchImpl, model = vertexGenerationDefaults.model } = {}) {
+export async function generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider, projectId, fetchImpl, model = vertexGenerationDefaults.model, editorialGate } = {}) {
   const evidence = { id: opportunity.evidenceFactors?.[0]?.ref || opportunity.id };
   const input = { ...opportunity, evidence, approvedBusinessFacts };
-  return generateArticle({ opportunity: input, client: createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl }), model, maxAttempts: 2 });
+  return generateArticle({ opportunity: input, client: createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl }), model, maxAttempts: 2, extraValidation:editorialGate });
 }
 

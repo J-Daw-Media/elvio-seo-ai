@@ -107,7 +107,7 @@ export function normalizeWixDraft(draft = {}) {
   }));
   const headings = nodes.filter((node) => node.type === "HEADING").map((node) => `${node.level}:${node.parts.map((part) => part.text).join("")}`);
   const paragraphs = nodes.filter((node) => node.type === "PARAGRAPH").map((node) => node.parts.map((part) => part.text).join(""));
-  const links = nodes.flatMap((node) => node.parts.flatMap((part) => part.links));
+  const links = [...nodes.flatMap((node) => node.parts.flatMap((part) => part.links)), ...(draft.richContent?.nodes || []).filter(node=>node.type==='BUTTON' && node.buttonData?.link?.url).map(node=>new URL(node.buttonData.link.url,'https://www.djelvio.nl').href)];
   const seoSlug = draft.seoSlug ?? draft.slug ?? null;
   const canonicalContent = { title: draft.title ?? null, seoSlug, excerpt: draft.excerpt ?? null, seoTitle, seoDescription, nodes };
   return {

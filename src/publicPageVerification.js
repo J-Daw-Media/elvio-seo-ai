@@ -17,5 +17,17 @@ export async function verifyPublicArticle({ url, expected, fetchImpl = fetch } =
     image: html.includes(expected.imageIdentity),
     indexable: !/\bnoindex\b/i.test(robotsDirectives),
   };
+  if (expected.editorial) {
+    const visible = html.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
+    const afterTitle=visible.slice(visible.search(/<\/h1>/i)+5);
+    const contact=Array.from(afterTitle.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)).find(([,attrs,body])=>
+      attrs.includes('data-hook="button-viewer') && (attrs.includes(`href="${expected.ctaUrl}"`) || attrs.includes('href="/contact"')) && body.replace(/<[^>]+>/g,'').trim()===expected.editorial.button);
+    const beforeButton=contact ? afterTitle.slice(0,contact.index) : '';
+    const beforeSection=beforeButton.split(/<h[23]\b/i)[0];
+    checks.inlineHero=Array.from(beforeSection.matchAll(/<img\b[^>]*>/gi)).some(([tag])=>tag.includes(expected.imageIdentity)&&tag.includes(`alt="${expected.editorial.alt.replaceAll('&','&amp;').replaceAll('"','&quot;')}"`));
+    checks.nativeList=/<(?:ul|ol)\b/i.test(beforeButton) && /<li\b/i.test(beforeButton);
+    checks.bookingButton=Boolean(contact);
+    checks.editorialHierarchy=/<h2\b/i.test(beforeButton);
+  }
   return { verified: Object.values(checks).every(Boolean), checks, h1Count, url: response.url || url };
 }
