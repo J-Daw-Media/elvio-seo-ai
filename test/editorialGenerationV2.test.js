@@ -17,15 +17,16 @@ const corporate={
     {heading:"Van de spreker naar dansmuziek",paragraphs:["Spreek met de presentator af dat een knik het sein is. Na dat teken start de DJ de muziek zodra de spreker en het applaus daarvoor ruimte geven."]},
     {heading:"Wat ik vanuit de booth let op",perspective:true,paragraphs:["Ik let op waar de aandacht van de collega’s ligt. Als ze nog naar de spreker kijken, laat ik het moment afronden voordat ik het feest hoorbaar overneem."]},
   ],
-  actionChecklist:{heading:"Zet deze afspraken in het draaiboek",intro:"Noteer één verantwoordelijke en één duidelijke afspraak per actie.",
-    items:["Laat de zaaltechnicus de microfoon testen.","Spreek met de presentator een knik af als cue.","Laat de DJ de muziek starten zodra het afgesproken teken komt."]},
+  actionChecklist:{heading:"Zet deze afspraken in het draaiboek",intro:"Noteer één verantwoordelijke en één duidelijke afspraak per actie.",microphoneTestOwner:"de technicus van de locatie",
+    items:["Spreek met de presentator een knik af als cue.","Laat de DJ de muziek starten zodra het afgesproken teken komt."]},
   ctaHeading:"Samen jullie bedrijfsfeest voorbereiden?",ctaSupporting:"Vertel me over jullie programma en locatie. Dan bespreken we hoe de muziek aansluit op de avond.",
   ctaUrl:bookingUrl,evidenceRefs:["ref"],unsupportedClaims:[],
 };
 
 test("the schema asks for a real list only for the brief that benefits from one; sparse prose renders natively",()=>{
   assert.ok(!responseSchemaFor({}).required.includes("actionChecklist"));
-  assert.equal(responseSchemaFor(brief).properties.actionChecklist.properties.items.minItems,3);
+  assert.equal(responseSchemaFor(brief).properties.actionChecklist.properties.items.minItems,2);
+  assert.ok(responseSchemaFor(brief).properties.actionChecklist.required.includes("microphoneTestOwner"));
   const prose={...wedding,sections:wedding.sections.map(({bullets,listHeading,...section})=>section)};
   assert.deepEqual(editorialFailures(prose),[]);
   const body=buildEditorialRicos(prose,hero);
@@ -49,7 +50,9 @@ test("Vertex checklist maps to native Ricos and revision gets actionable feedbac
   const revision=prompts[1].contents[0].parts[0].text;
   assert.match(revision,/Vul actionChecklist/);
   assert.match(revision,/Vorige onbetrouwbare conceptdata/);
-  assert.ok(buildEditorialRicos(generated.article,hero).nodes.some(node=>node.type==="BULLETED_LIST"&&node.nodes.length===3));
+  const list=buildEditorialRicos(generated.article,hero).nodes.find(node=>node.type==="BULLETED_LIST");
+  assert.equal(list.nodes.length,3);
+  assert.match(list.nodes[0].nodes[0].nodes[0].textData.text,/Vraag de technicus van de locatie om de microfoon te testen/);
 });
 
 test("unchanged generation is reused or held; a pinned trial never regenerates on drift",async()=>{
