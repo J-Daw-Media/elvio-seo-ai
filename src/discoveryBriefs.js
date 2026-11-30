@@ -1,0 +1,63 @@
+// Reviewed sources describe a planning problem, not its query volume or DJ Elvio services.
+export const researchedBriefs = Object.freeze([
+  {
+    topic: "Van speech naar dansvloer: wie regelt wat op je bedrijfsfeest?",
+    category: "corporate", intent: "informational_commercial", servicePath: "/bedrijfsfeest",
+    audience: "HR, office managers en organisatoren van een personeelsfeest of jubileum",
+    angle: "Maak een korte overdrachtskaart met de organisator, locatie en DJ: microfoon en soundcheck, wie de spreker aankondigt, het signaal aan het eind van de speech en de overgang naar de eerste dansmuziek. Geen playlist of algemene muziektips.",
+    comparison: "De bestaande bedrijfsfeestgids geeft muziektips en noemt een korte speech; het nieuwe stuk moet uitsluitend de technische overdracht en taakverdeling behandelen.",
+    queries: ["dj personeelsfeest", "dj zakelijk evenement"],
+    covered: [["bedrijfsfeest", "personeelsfeest", "bedrijfsevent"], ["speech", "speeches", "toespraak", "microfoon", "soundcheck"]],
+    titleIntent: ["speech", "speeches", "toespraak", "microfoon"],
+    headingsIntent: ["microfoon", "soundcheck", "overdracht", "taakverdeling", "draaiboek"],
+    requiredFocus: [["speech", "speeches", "toespraak"], ["microfoon", "soundcheck"], ["signaal", "sein", "cue"], ["organisator", "eventmanager", "organisatie"], ["locatie"], ["dj"]],
+    imageTags: ["microphone", "speeches"], reviewedAt: "2026-11-30",
+    sources: [
+      { url: "https://www.bano.nl/complete-techniek-huren-voor-personeelsevent", observation: "Beschrijft het verschil tussen techniek voor ontvangst, speech, diner en DJ-set." },
+      { url: "https://hear.nl/zakelijke-events", observation: "Beschrijft afstemming van draaiboek, microfoons, aanspreekpunt, soundcheck en technicus van de locatie." },
+    ],
+  },
+  {
+    topic: "De trouwlocatie heeft al geluid: wat spreek je vóór het boeken af?",
+    category: "wedding", intent: "informational_commercial", servicePath: "/bruiloftsfeest",
+    audience: "Bruidsparen en weddingplanners die de techniek met de locatie afstemmen",
+    angle: "Een beslischecklist om vast te leggen wie welk geluid en welke microfoons verzorgt en wie de aanwezige installatie mag bedienen. Geen DJ-only aanbod en geen herhaling van een muziekdraaiboek.",
+    comparison: "Het internationale-bruiloftsartikel heeft al een korte sectie over techniek bij de locatie; een zelfstandige versie vereist scherper bewijs voor deze afzonderlijke vraag.",
+    queries: [], covered: [["bruiloft", "trouwlocatie"], ["geluidsinstallatie", "apparatuur", "stroom", "microfoon"]],
+    imageTags: ["sound", "speaker"], reviewedAt: "2026-11-30", sources: [],
+  },
+  {
+    topic: "Een verrassingsmoment op je 40e verjaardag afstemmen met de DJ",
+    category: "birthday", intent: "informational_commercial", servicePath: "/verjaardagsfeest",
+    audience: "Partners of vrienden die een 40e verjaardag organiseren",
+    angle: "Wie kent de verrassing, wie geeft het sein en wat moet de DJ weten? Geen tweede algemene gids voor een verjaardagsfeest.",
+    comparison: "De twee huidige verjaardagsblogs behandelen muziek, timing en persoonlijke momenten. De gemeten boekingsquery valideert de dienstpagina, niet een afzonderlijke verrassingengids.",
+    queries: [], covered: [["verjaardag", "verjaardagsfeest"], ["verrassing", "surprise", "verrassingsmoment"]],
+    imageTags: ["party-decoration", "dancefloor-atmosphere"], reviewedAt: "2026-11-30", sources: [],
+  },
+  {
+    topic: "Een tuinfeest met DJ: wanneer verplaats je het feest naar binnen?",
+    category: "private_party", intent: "informational_commercial", servicePath: "/verjaardagsfeest",
+    audience: "Organisatoren van een privéfeest thuis met een binnenalternatief",
+    angle: "Maak vóór het boeken een praktisch binnen/buitenplan: opstelling, droge en veilige werkplek, doorgang, locatieafspraken en wie de beslissing neemt. Geen algemene gids over een DJ boeken.",
+    comparison: "De feestlocatiegids behandelt zaalformaat en de verjaardagspagina noemt tuinfeesten. Er ontbreekt nog relevante eigen zoekdata voor de thuis-/tuincontext.",
+    queries: [], covered: [["tuinfeest", "thuis"], ["regen", "binnenalternatief", "weer"]],
+    imageTags: ["speaker", "sound"], reviewedAt: "2026-11-30",
+    sources: [{ url: "https://dj-cloud.nl/nieuws/feestje-thuis-dj/", observation: "Geeft voorbeelden van keuzes over ruimte, toegang, geluid en stroom thuis; geen bewijs voor vraagvolume." }],
+  },
+]);
+
+export const existingPageIntents = Object.freeze([
+  { intent: "wedding_timing", topic: "Dagindeling en eindtijd van een bruiloft", category: "wedding", path: "/post/dagprogramma-bruiloft-tips",
+    queries: ["dagprogramma bruiloft", "tot hoe laat duurt een bruiloft"], kind: "existing_article", recommendation: "Verduidelijk het verschil tussen het einde van het feest en de eindtijd van de locatie." },
+  { intent: "wedding_last_song", topic: "Het slotnummer van een bruiloft", category: "wedding", path: "/post/welk-slotnummer-voor-je-bruiloft-kiezen",
+    queries: ["slotnummer bruiloft feest"], kind: "existing_article", recommendation: "Behoud één gids en voeg waar nuttig een korte keuzehulp toe." },
+  { intent: "corporate_dj", topic: "Een DJ voor een personeelsfeest of zakelijk evenement", category: "corporate", path: "/bedrijfsfeest",
+    queries: ["dj personeelsfeest", "dj zakelijk evenement", "bedrijfsfeest met dj"], kind: "commercial_landing_page", recommendation: "Maak de afstemming tussen organisator, locatie en DJ beter vindbaar op de bestaande dienstpagina." },
+  { intent: "wedding_hire", topic: "Compleet verzorgde DJ boeken voor een bruiloft", category: "wedding", path: "/bruiloftsfeest",
+    queries: ["all-in trouwfeest dj pakket"], kind: "commercial_landing_page", recommendation: "Verduidelijk de bestaande dienst en verwijs naar de aanvraag, zonder nieuw aanbod te claimen." },
+  { intent: "milestone_birthday", topic: "DJ boeken voor een 40e verjaardag", category: "birthday", path: "/verjaardagsfeest",
+    queries: ["dj 40e verjaardag"], kind: "commercial_landing_page", recommendation: "Behoud de bestaande verjaardagspagina als bestemming; twee impressions rechtvaardigen geen tweede pagina." },
+  { intent: "dj_price", topic: "DJ-kosten per uur", category: "shared", path: "/wat-kost-een-dj-per-uur",
+    queries: ["dj prijs per uur", "prijs dj", "dj huren prijs"], kind: "commercial_landing_page", recommendation: "Beoordeel vindbaarheid en helderheid op de bestaande prijspagina; geen automatische prijs- of pakketwijzigingen." },
+]);

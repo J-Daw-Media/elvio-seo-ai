@@ -42,7 +42,11 @@ async function wixInventory(credential) {
   const payload = await response.json();
   if (!Array.isArray(payload.posts) || payload.posts.length >= 100) throw new Error('PUBLISHER_WIX_INVENTORY_NOT_EXHAUSTIVE');
   const nodeText=(nodes=[])=>nodes.map(node=>node.textData?.text || nodeText(node.nodes || [])).join(' ');
-  return payload.posts.map((item) => ({ id: item.id, title: item.title, slug: item.seoSlug || item.slug, url: item.url, body: nodeText(item.richContent?.nodes).slice(0,50000) }));
+  return payload.posts.map((item) => ({
+    id: item.id, title: item.title, slug: item.seoSlug || item.slug, url: item.url,
+    body: nodeText(item.richContent?.nodes).slice(0,50000),
+    headings: (item.richContent?.nodes || []).filter(node => node.type === "HEADING").map(node => nodeText(node.nodes)),
+  }));
 }
 
 async function storageObjectBytes({ bucket, objectName, token }) {
@@ -53,7 +57,7 @@ async function storageObjectBytes({ bucket, objectName, token }) {
 export async function runProductionPublisher({ env = process.env, now = new Date(), tokenProvider = metadataAccessToken, fetchImpl = fetch } = {}) {
   const projectId = env.GOOGLE_CLOUD_PROJECT || PROJECT; const bucket = env.SEO_STORAGE_BUCKET || `${projectId}-elvio-seo-ai`;
   const mode = env.BLOG_AUTOPILOT_MODE || "readiness"; const killSwitch = String(env.BLOG_AUTOPILOT_KILL_SWITCH ?? "true").toLowerCase() !== "false";
-  if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
+  if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now) || !/^seo-article:[0-9a-f]{32}$/.test(env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID || ""))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
   const token = await tokenProvider();
   const { latest, snapshot } = await latestSnapshot({ projectId, token, bucket });
   const credential = await secretValue({ projectId, name: env.WIX_PUBLISHER_SECRET || "elvio-seo-wix-publisher", token });
@@ -80,6 +84,8 @@ export async function runProductionPublisher({ env = process.env, now = new Date
     const result = await runPublisherPipeline({
       evidence: snapshot.evidence || [], existingContent, assets, sourceFingerprint: latest.snapshotChecksum,
       mode, killSwitch: effectiveKillSwitch, now, generate, publish, requireEditorial:true,
+      discoveryInventoryComplete: existingContent.length > 0 && existingContent.every(item => item.id && item.title && item.slug && item.body),
+      trialArticleId: mode === "monitored_trial" ? env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID : null,
       runtimeHealth: { credentialHealth: "verified_runtime_access", creativeStudioHealth: "verified", sourceEvidenceHealth: "verified", unresolvedCriticalIncidentCount: unresolved.length },
       persistEvent: (event) => store.persistEvent(event), persistExecution: (execution) => store.persistExecution(execution),
     });

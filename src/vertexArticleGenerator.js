@@ -1,4 +1,5 @@
 import { generateArticle } from "./autopilotGeneration.js";
+import { articlePlanFailures } from "./qualifiedDiscovery.js";
 
 export const vertexGenerationDefaults = Object.freeze({
   location: "global", model: "gemini-3.8-flash", maxAttempts: 2, maxOutputTokens: 5000,
@@ -19,7 +20,8 @@ const responseSchema = {
 };
 
 function promptFor(opportunity, facts) {
-  return `Schrijf een praktisch, professioneel Nederlands artikel voor Allround DJ Elvio.\nOnderwerp: ${opportunity.topic}\nZoekintentie: ${opportunity.searchIntent}\nCommercieel doel: ${opportunity.commercialObjective}\nEvidence-ID voor evidenceRefs: ${opportunity.evidence.id}\nGerelateerde zoekvragen: ${(opportunity.relatedQueries || []).map(i=>i.query).join('; ') || 'geen'}\nGoedgekeurde feiten:\n${facts.map(i=>`- ${i}`).join('\n')}\n\nBegin met twee of drie korte alinea’s. Gebruik vier tot zes duidelijke secties, korte alinea’s, relevante emoji alleen waar passend, en ten minste één concrete lijst of checklist. Geef praktisch DJ-advies vanuit vakkennis (perspective=true), zonder persoonlijke belevenissen te verzinnen. Geen prijzen, kortingen, algemene beschikbaarheid, pakketten, garanties, testimonials of verzonnen ervaring. Presenteer stockfoto’s nooit als eigen evenementen. Complete drive-in met professioneel geluid en licht is het uitgangspunt; bied geen DJ-only pakket aan en verzin geen uitzonderingen. Gebruik een korte uitnodigende ctaHeading en ctaSupporting. Stel ctaUrl in op https://www.djelvio.nl/contact. De publicatielaag maakt de offerteknop. De native Wix-titel is de enige H1.`;
+  const angle = opportunity.distinctiveAngle ? `\nDoelgroep: ${opportunity.audience}\nUitwerking: ${opportunity.distinctiveAngle}\nAfbakening: ${opportunity.editorialBrief}\nOnderbouwing voor de redacteur (geen marktcijfers of claims over DJ Elvio): ${(opportunity.supportingSources || []).map(s => s.observation).join(' ')}\nMogelijke interne links: ${(opportunity.suggestedInternalLinks || []).join(' ')}` : "";
+  return `Schrijf een praktisch, professioneel Nederlands artikel voor Allround DJ Elvio.\nOnderwerp: ${opportunity.topic}\nZoekintentie: ${opportunity.searchIntent}\nCommercieel doel: ${opportunity.commercialObjective}\nEvidence-ID voor evidenceRefs: ${opportunity.evidence.id}\nGerelateerde zoekvragen (geen bewijs van volume voor dit artikel): ${(opportunity.relatedQueries || []).map(i=>i.query).join('; ') || 'geen'}${angle}\nGoedgekeurde feiten:\n${facts.map(i=>`- ${i}`).join('\n')}\n\nBegin met twee of drie korte alinea’s. Gebruik vier tot zes duidelijke secties, korte alinea’s, relevante emoji alleen waar passend, en ten minste één concrete lijst of checklist. Geef praktisch DJ-advies vanuit vakkennis (perspective=true), zonder persoonlijke belevenissen te verzinnen. Geen prijzen, kortingen, algemene beschikbaarheid, pakketten, garanties, testimonials of verzonnen ervaring. Presenteer stockfoto’s nooit als eigen evenementen. Complete drive-in met professioneel geluid en licht is het uitgangspunt; bied geen DJ-only pakket aan en verzin geen uitzonderingen. Gebruik een korte uitnodigende ctaHeading en ctaSupporting. Stel ctaUrl in op https://www.djelvio.nl/contact. De publicatielaag maakt de offerteknop. De native Wix-titel is de enige H1.`;
 }
 
 export function createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl = fetch, defaults = vertexGenerationDefaults } = {}) {
@@ -49,6 +51,7 @@ export function estimateGenerationCost(usage = {}, defaults = vertexGenerationDe
 export async function generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider, projectId, fetchImpl, model = vertexGenerationDefaults.model, editorialGate } = {}) {
   const evidence = { id: opportunity.evidenceFactors?.[0]?.ref || opportunity.id };
   const input = { ...opportunity, evidence, approvedBusinessFacts };
-  return generateArticle({ opportunity: input, client: createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl }), model, maxAttempts: 2, extraValidation:editorialGate });
+  return generateArticle({ opportunity: input, client: createVertexGenerationClient({ projectId, accessTokenProvider, fetchImpl }), model, maxAttempts: 2,
+    extraValidation: article => [...(editorialGate?.(article) || []), ...articlePlanFailures(article, input)] });
 }
 
