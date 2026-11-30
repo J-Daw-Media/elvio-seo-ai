@@ -1,5 +1,5 @@
 import { stableId } from "./identity.js";
-import { opportunityEvidenceCategories as categories } from "./opportunityEvidence.js";
+import { independentPlanningSources, opportunityEvidenceCategories as categories } from "./opportunityEvidence.js";
 import { selectApprovedAsset } from "./creativeStudioRegistry.js";
 import { researchedBriefs, existingPageIntents } from "./discoveryBriefs.js";
 
@@ -61,12 +61,24 @@ function baseRecord(brief, sourceFingerprint, evaluatedAt) {
 }
 
 export function articlePlanFailures(article, plan = {}) {
-  if (!plan.requiredFocus?.length) return [];
+  const contract = plan.focusContract;
+  if (!contract) return [];
   const sections = Array.isArray(article?.sections) ? article.sections : [];
-  const titleAndHeadings = [article?.title, ...sections.map(section => section.heading)].join(" ");
-  const body = sections.flatMap(section => [section.heading, ...(section.paragraphs || []), ...(section.bullets || [])]).join(" ");
-  return plan.requiredFocus[0].some(term => has(titleAndHeadings, term)) &&
-    plan.requiredFocus.every(group => group.some(term => has(body, term))) ? [] : ["article_drifted_from_distinct_intent"];
+  const textBlocks = sections.flatMap(section => [section.heading, ...(section.paragraphs || []), ...(section.bullets || [])]);
+  const nearTitle = [article?.title, ...sections.map(section => section.heading)].join(" ");
+  const combined = [article?.title, ...(article?.intro || []), ...textBlocks].join(" ");
+  const matches = (text, terms) => terms.some(term => term.endsWith("*")
+    ? normalize(text).split(" ").some(word => word.startsWith(normalize(term)))
+    : has(text, term));
+  const errors = [];
+  if (!contract.headline.every(terms => matches(nearTitle, terms)) || !matches(combined, contract.context)) errors.push("editorial_distinct_intent_heading");
+  if (!contract.roles.every(terms => matches(combined, terms))) errors.push("editorial_role_ownership_unclear");
+  for (const {name,subject,action} of contract.actions) {
+    if (!textBlocks.some(block => matches(block, subject) && matches(block, action))) errors.push(`editorial_action_missing_${name}`);
+  }
+  if (plan.practicalFormat === "action_checklist" && (article?.practicalChecklistStructured !== true ||
+      !sections.some(section => section.bullets?.length >= 3 && section.bullets.length <= 5))) errors.push("editorial_handoff_checklist_missing");
+  return errors;
 }
 
 export function qualifyDiscovery({ evidence = [], existingContent = [], assets = [], sourceFingerprint, evaluatedAt, inventoryComplete = false, briefs = researchedBriefs } = {}) {
@@ -77,12 +89,12 @@ export function qualifyDiscovery({ evidence = [], existingContent = [], assets =
     const overlap = overlapFor(brief, existingContent);
     const competing = overlap.find(page => page.strength === "same_intent");
     const sources = fresh(brief.reviewedAt, evaluatedAt, 31) ? brief.sources : [];
-    const sourceDomains = new Set(sources.map(source => new URL(source.url).hostname.replace(/^www\./, "")));
     const suitableAssets = readyAssets.filter(x => x.tags?.some(tag => brief.imageTags.includes(tag)));
     const image = selectApprovedAsset(suitableAssets, { topicTags: brief.imageTags });
     const refs = firstParty.map(query => ({ type: "related_first_party_search", ref: query.ref, detail: query.query }));
     refs.push(...sources.map(source => ({type:"verified_external_search_evidence", ref:source.url, detail:source.observation})));
-    const supported = inventoryComplete && !competing && firstParty.length > 0 && sourceDomains.size >= 2 && image.available;
+    const independentlyObserved = independentPlanningSources(refs) >= 2;
+    const supported = inventoryComplete && !competing && independentlyObserved && image.available;
     if (supported) refs.push(
       { type:"commercial_search_intent", ref:`intent:${brief.intent}` },
       { type:"site_content_gap", ref:`inventory:${sourceFingerprint}` },
@@ -95,7 +107,7 @@ export function qualifyDiscovery({ evidence = [], existingContent = [], assets =
       opportunityScore: supported ? 85 : 35,
       commercialObjective: "qualified_direct_inquiry", opportunityType: "new_article",
       audience: brief.audience, distinctiveAngle: brief.angle, editorialBrief: brief.comparison,
-      requiredFocus: brief.requiredFocus || [],
+      focusContract: brief.focusContract || null, practicalFormat: brief.practicalFormat || null,
       supportingSources: sources, adjacentPages: overlap, existingContentOverlap: competing || null,
       existingPageBetterTarget: Boolean(competing), cannibalizationRisk: competing ? "high" : "low",
       suggestedInternalLinks: [`https://www.djelvio.nl${brief.servicePath}`, "https://www.djelvio.nl/contact"],
@@ -103,9 +115,8 @@ export function qualifyDiscovery({ evidence = [], existingContent = [], assets =
       evidenceFactors: refs, relatedQueries: firstParty.map(row => ({...row, scope:"related_service_not_exact_article_demand"})),
       firstPartyImpressions: firstParty.reduce((sum, row) => sum + row.impressions, 0),
       state: competing ? "existing_page_optimization_recommended" : supported ? "eligible_for_generation" : "research_pending",
-      reason: competing ? "existing_content_same_intent" : supported ? "independent_planning_evidence_and_first_party_service_context" :
-        !inventoryComplete ? "native_inventory_incomplete" : !firstParty.length ? "first_party_article_context_missing" :
-          sourceDomains.size < 2 ? "specific_public_evidence_incomplete" : "topic_appropriate_approved_imagery_missing",
+      reason: competing ? "existing_content_same_intent" : supported ? "independently_validated_editorial_gap" :
+        !inventoryComplete ? "native_inventory_incomplete" : !independentlyObserved ? "specific_public_evidence_incomplete" : "topic_appropriate_approved_imagery_missing",
     });
   }
   for (const row of existingPageIntents) {
@@ -116,7 +127,7 @@ export function qualifyDiscovery({ evidence = [], existingContent = [], assets =
     records.push({
       ...baseRecord(row, sourceFingerprint, evaluatedAt), searchIntent: row.intent, opportunityType: row.kind,
       state: row.kind === "existing_article" ? "existing_page_optimization_recommended" : "owner_approval_required",
-      reason: "first_party_search_matches_existing_page", evidenceStrength: "sufficient", evidenceCategory: categories.established,
+      reason: "first_party_search_matches_existing_page", evidenceStrength: "sufficient", evidenceCategory: categories.existingPage,
       existingPageBetterTarget: true, commercialObjective: "qualified_direct_inquiry",
       existingContentOverlap: { path:row.path }, suggestedImprovement: row.recommendation, relatedQueries, organicSessions,
       evidenceFactors: [...relatedQueries.map(query => ({type:"direct_first_party_search",ref:query.ref})), ...orgRows.map(x=>({type:"existing_landing_page_performance",ref:x.id}))],

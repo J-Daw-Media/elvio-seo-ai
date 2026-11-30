@@ -25,7 +25,7 @@ export async function verifyPublicArticle({ url, expected, fetchImpl = fetch } =
     const beforeButton=contact ? afterTitle.slice(0,contact.index) : '';
     const beforeSection=beforeButton.split(/<h[23]\b/i)[0];
     checks.inlineHero=Array.from(beforeSection.matchAll(/<img\b[^>]*>/gi)).some(([tag])=>tag.includes(expected.imageIdentity)&&tag.includes(`alt="${expected.editorial.alt.replaceAll('&','&amp;').replaceAll('"','&quot;')}"`));
-    checks.nativeList=/<(?:ul|ol)\b/i.test(beforeButton) && /<li\b/i.test(beforeButton);
+    checks.nativeList=expected.editorial.nativeListRequired === false || (/<(?:ul|ol)\b/i.test(beforeButton) && /<li\b/i.test(beforeButton));
     checks.bookingButton=Boolean(contact);
     checks.editorialHierarchy=/<h2\b/i.test(beforeButton);
   }

@@ -36,13 +36,25 @@ test("existing same-intent how-to content holds the new article regardless of it
   assert.equal(brief.existingContentOverlap.id, "old");
 });
 
-test("paid traffic, stale/future or wrong-page rows, expired research, incomplete inventory and wrong imagery cannot qualify", () => {
+test("independent reviewed sources qualify without a query and do not invent demand from unrelated or stale data", () => {
   for (const patch of [
+    {evidence:[]},
     {evidence:[{...gsc,source:"google_ads_read_only"},ga]},
     {evidence:[{...gsc,measurementPeriod:{endDate:"2026-09-01"}},ga]},
     {evidence:[{...gsc,measurementPeriod:{endDate:"2026-12-20"}},ga]},
     {evidence:[{...gsc,landingPage:"https://example.com/bedrijfsfeest"},ga]},
     {evidence:[{...gsc,keyword:"muziek"},ga]},
+  ]) {
+    const brief = corporate(qualifyDiscovery({...fixture,...patch}));
+    assert.equal(brief.state, "eligible_for_generation");
+    assert.deepEqual(brief.relatedQueries, []);
+    assert.equal(brief.firstPartyImpressions, 0);
+    assert.equal(selectAutopilotTopics({opportunities:[brief],now}).exploratorySelected,1);
+  }
+});
+
+test("expired research, same-owner evidence, incomplete inventory and wrong imagery cannot qualify", () => {
+  for (const patch of [
     {briefs:[{...researchedBriefs[0],reviewedAt:"2026-09-01"}]},
     {briefs:[{...researchedBriefs[0],sources:Array(2).fill(researchedBriefs[0].sources[0])}]},
     {inventoryComplete:false},
@@ -65,6 +77,10 @@ test("a missing or changed trial topic cannot fall through to generation or publ
 
 test("a generated generic corporate playlist is not the researched handoff checklist", () => {
   const brief = corporate(qualifyDiscovery(fixture));
-  assert.deepEqual(articlePlanFailures({title:"Muziek voor een bedrijfsfeest",sections:[{heading:"Kies een sfeer",paragraphs:["Draai popmuziek na de speech."]}]},brief), ["article_drifted_from_distinct_intent"]);
-  assert.deepEqual(articlePlanFailures({title:"Van speech naar dansvloer",sections:[{heading:"Spreek de taakverdeling af",paragraphs:["De organisator, locatie en DJ testen de microfoon. Spreek af wie na de speech het sein geeft."]}]},brief), []);
+  const rejected = articlePlanFailures({title:"Muziek voor een bedrijfsfeest",sections:[{heading:"Kies een sfeer",paragraphs:["Draai popmuziek na de speech."]}]},brief);
+  assert.ok(rejected.includes("editorial_role_ownership_unclear") && rejected.includes("editorial_action_missing_microphone_check"));
+  const article = {title:"Wanneer neemt de DJ het over na de bedrijfstoespraak?",intro:["Op een personeelsfeest wil je de overgang vooraf plannen."],practicalChecklistStructured:true,sections:[{heading:"Van spreker naar dansmuziek",
+    paragraphs:["De eventmanager loopt het programma door met de zaaltechnicus en de DJ."],
+    bullets:["Laat de zaaltechnicus de microfoon testen vanaf de plek van de spreker.","Spreek een knik als afgesproken cue af; na het applaus start de DJ de muziek.","Bespreek met HR wie het moment begeleidt."]}]};
+  assert.deepEqual(articlePlanFailures(article,brief), []);
 });

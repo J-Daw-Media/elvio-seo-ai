@@ -63,6 +63,8 @@ export function discoverOpportunities({ evidence = [], existingContent = [], see
     const highOverlap = overlap.sameIntentFacets || overlap.similarity >= 0.45;
     const firstPartyImpressions = related.reduce((sum, item) => sum + item.impressions, 0);
     const evidenceFactors = [];
+    const direct = related.find(q=>q.impressions > 0 && normalize(q.query) === normalize(seed.topic));
+    if (direct) evidenceFactors.push({ type:"direct_first_party_search",ref:direct.refs[0],detail:direct.query });
     if (related.length) evidenceFactors.push({ type: "related_first_party_search", ref: related[0].refs[0], detail: related[0].query });
     evidenceFactors.push({ type: "commercial_search_intent", ref: `intent:${seed.intent}` });
     if (!highOverlap) evidenceFactors.push({ type: "site_content_gap", ref: `inventory:${sourceFingerprint || "unknown"}` });
@@ -74,7 +76,8 @@ export function discoverOpportunities({ evidence = [], existingContent = [], see
     return {
       id, stableArticleId: stableId("seo-article", { topic: seed.topic }), topic: seed.topic,
       category: seed.category, searchIntent: seed.intent, commercialObjective: "qualified_direct_inquiry",
-      evidenceCategory: opportunityEvidenceCategories.exploratory, evidenceFactors,
+      evidenceCategory: highOverlap && related.length ? opportunityEvidenceCategories.existingPage :
+        direct ? opportunityEvidenceCategories.established : opportunityEvidenceCategories.exploratory, evidenceFactors,
       evidenceStrength: supported ? "sufficient" : "insufficient", firstPartyImpressions,
       relatedQueries: related.slice(0, 5).map(({ refs: _refs, landingPages, ...item }) => ({ ...item, landingPages })),
       existingContentOverlap: overlap.item ? { id: overlap.item.id || null, title: overlap.item.title, slug: overlap.item.slug, similarity: overlap.similarity, sameIntentFacets: overlap.sameIntentFacets } : null,

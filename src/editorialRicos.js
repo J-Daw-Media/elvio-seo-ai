@@ -10,17 +10,19 @@ export function editorialFailures(article) {
   if (!article || !Array.isArray(article.sections)) return ['editorial_structure_missing'];
   const problems = [];
   const { intro, sections, ctaHeading, ctaSupporting } = article;
-  if (!Array.isArray(intro) || intro.length < 2 || intro.length > 3 || intro.some(p => words(p) < 8)) problems.push('editorial_intro');
+  if (!Array.isArray(intro) || intro.length < 1 || intro.length > 3 || intro.some(p => words(p) < 8)) problems.push('editorial_intro');
   if (sections.length < 3 || sections.length > 7 || sections.some(s => !clean(s?.heading) || !paragraphs(s).length)) problems.push('editorial_sections');
   const allParagraphs = [...(Array.isArray(intro) ? intro : []), ...sections.flatMap(paragraphs)];
-  if (allParagraphs.some(p => words(p) > 85) || allParagraphs.length < 6) problems.push('editorial_paragraph_readability');
+  if (allParagraphs.some(p => words(p) === 0 || words(p) > 85 || /^\s*(?:[-*•]\s|\d+[.)]\s)/m.test(String(p))) ||
+      allParagraphs.length < 4 || allParagraphs.reduce((sum,p)=>sum+words(p),0) < 100) problems.push('editorial_paragraph_readability');
   if (new Set(sections.map(s => clean(s?.heading).toLowerCase())).size !== sections.length || new Set(allParagraphs.map(p => clean(p).toLowerCase())).size !== allParagraphs.length) problems.push('editorial_repetition');
-  const lists = sections.map(s => s?.bullets).filter(Array.isArray);
-  if (!lists.some(l => l.length >= 2 && l.length <= 6) || lists.some(l => l.length > 6 || l.some(p => !words(p) || words(p) > 42))) problems.push('editorial_scannability');
+  const lists = sections.map(s => s?.bullets).filter(list => Array.isArray(list) && list.length);
+  if (lists.some(l => l.length < 2 || l.length > 6 || l.some(p => typeof p !== 'string' || !words(p) || words(p) > 42) ||
+      new Set(l.map(p=>clean(p).toLowerCase())).size !== l.length)) problems.push('editorial_scannability');
   if (!sections.some(s => s?.perspective === true)) problems.push('editorial_dj_perspective');
   if (words(ctaHeading) < 3 || words(ctaHeading) > 14 || words(ctaSupporting) < 9 || words(ctaSupporting) > 48 || article.ctaUrl !== bookingUrl) problems.push('editorial_booking_cta');
   const copy = [article.title, article.seoTitle, article.seoDescription, article.excerpt, ctaHeading, ctaSupporting, ...allParagraphs, ...sections.flatMap(s=>[s?.heading,s?.listHeading,...(Array.isArray(s?.bullets)?s.bullets:[])])].map(clean).join(' ');
-  if (/€|\b\d+[,.]?\d*\s*(?:euro|EUR)\b|\b(?:vanafprijs|kortingscode|gegarandeerd|garanderen)\b|\b(dj\s*[-– ]?only|zonder (?:geluid|licht) boeken)\b|\b(?:ik heb|ik draaide|ik mocht)\b[^.!?]{0,60}\b(?:klanten|bruiloften|feesten|gedraaid)\b/i.test(copy)) problems.push('editorial_unsupported_commercial_or_experience_claim');
+  if (/€|\b\d+[,.]?\d*\s*(?:euro|EUR|dB|decibel|watt|volt)\b|\b(?:vanafprijs|kortingscode|gegarandeerd|garanderen)\b|\b(dj\s*[-– ]?only|zonder (?:geluid|licht) boeken)\b|\b(?:ik heb|ik draaide|ik mocht)\b[^.!?]{0,60}\b(?:klanten|bruiloften|feesten|gedraaid)\b|\b(?:altijd inbegrepen|altijd beschikbaar|binnen (?:een uur|\d+ minuten) een offerte)\b/i.test(copy)) problems.push('editorial_unsupported_commercial_or_experience_claim');
   return problems;
 }
 
