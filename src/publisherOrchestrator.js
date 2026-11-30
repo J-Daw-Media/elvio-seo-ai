@@ -50,6 +50,11 @@ export async function runPublisherPipeline({
     await persistExecution(result); return result;
   }
   const draft = prepareProductionDraft(generation.article, candidate, existingContent);
+  if (draft.validation?.valid !== true) {
+    await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: draft.validation?.errors || ["draft_validation_missing"], draft, generationUsage: generation.usage || null, at: now.toISOString() });
+    const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "draft_validation_failed", discoveredCount: discovered.length, eligibleCount: 0, generationUsage: generation.usage || null, writesToWix: 0 };
+    await persistExecution(result); return result;
+  }
   const image = selectApprovedAsset(assets, { topicTags: [candidate.category, "dj-equipment", "event-preparation"] });
   const enriched = {
     ...candidate, id: candidate.id, stableArticleId: candidate.stableArticleId, contentFingerprint: draft.contentFingerprint,

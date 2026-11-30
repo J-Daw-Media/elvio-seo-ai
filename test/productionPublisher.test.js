@@ -6,6 +6,8 @@ import { sanitizeIncidentCode } from "../src/productionPublisherJob.js";
 import { loadBundledCreativeStudioRegistry } from "../src/creativeStudioProduction.js";
 import { createVertexGenerationClient, estimateGenerationCost } from "../src/vertexArticleGenerator.js";
 import { InMemoryAutopilotExecutionLedger } from "../src/autopilotExecutionLedger.js";
+import { executeGeneralizedWixPublication } from "../src/generalizedWixPublisher.js";
+import { createHash } from "node:crypto";
 
 const now = new Date("2026-11-28T09:05:00.000Z");
 const evidence = [{ id: "gsc-1", source: "google_search_console", keyword: "bedrijfsfeest muziek", landingPage: "https://www.djelvio.nl/bedrijfsfeest", metrics: { impressions: 8, clicks: 0 } }];
@@ -60,6 +62,43 @@ test("separate readiness runs retain separate durable execution identities", asy
   const first = await runPublisherPipeline({ ...base, now: new Date("2026-11-24T06:57:00.000Z") });
   const second = await runPublisherPipeline({ ...base, now: new Date("2026-11-24T06:58:00.000Z") });
   assert.notEqual(first.executionId, second.executionId);
+});
+
+test("November 28 CTA shape is corrected before a candidate becomes eligible", async () => {
+  const events = [];
+  await runPublisherPipeline({
+    evidence, assets: loadBundledCreativeStudioRegistry(), sourceFingerprint: "nov-28-cta", now,
+    generate: async (candidate) => ({ article: { ...article(candidate.evidenceFactors[0].ref), ctaText: "Neem contact op" }, validation: { passed: true } }),
+    persistEvent: async (event) => events.push(event),
+  });
+  const eligible = events.find((event) => event.state === "eligible_for_publication");
+  assert.equal(eligible.draft.validation.valid, true);
+  assert.match(eligible.draft.bodyHtml, /contact">Vraag vrijblijvend een offerte aan<\/a>/);
+});
+
+test("other draft validation failures are held before Wix transport or slot reservation", async () => {
+  const events = [];
+  const result = await runPublisherPipeline({
+    evidence, assets: loadBundledCreativeStudioRegistry(), sourceFingerprint: "invalid-draft", now, mode: "monitored_trial", killSwitch: false,
+    generate: async () => ({ article: { ...article(undefined), evidenceRefs: [] }, validation: { passed: true } }),
+    persistEvent: async (event) => events.push(event),
+    publish: async () => assert.fail("invalid draft must not reach transport"),
+  });
+  assert.equal(result.reason, "draft_validation_failed");
+  assert.ok(events.some((event) => event.reason?.includes?.("source_evidence_missing")));
+  assert.ok(!events.some((event) => event.state === "eligible_for_publication"));
+});
+
+test("production Wix preflight refuses mismatched raw image bytes before reservation", async () => {
+  const fingerprint = "a".repeat(64);
+  await assert.rejects(executeGeneralizedWixPublication({
+    candidate: { contentFingerprint: fingerprint, stableArticleId: "article" },
+    draft: { contentFingerprint: fingerprint, validation: { valid: true } },
+    image: { fileName: "approved.jpg", mimeType: "image/jpeg", checksum: createHash("sha256").update("approved").digest("hex") },
+    imageBytes: Buffer.from("different"), credential: "fixture", now, killSwitch: false,
+    ledger: { reserve: () => assert.fail("should not reserve"), transition: () => assert.fail("should not transition") },
+    fetchImpl: () => assert.fail("should not call Wix"),
+  }), /WIX_AUTOPILOT_PREFLIGHT_IMAGE_CHECKSUM_MISMATCH/);
 });
 
 test("kill switch prevents transport even after successful generation", async () => {
