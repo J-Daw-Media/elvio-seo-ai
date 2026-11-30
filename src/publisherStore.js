@@ -5,6 +5,9 @@ const writePayload = (name, payload, precondition) => ({ update: { name, fields:
 export class FirestorePublisherStore {
   constructor({ client, namespace = "elvio_seo_ai" } = {}) { if (!client) throw new Error("PUBLISHER_STORE_CLIENT_REQUIRED"); this.client = client; this.namespace = namespace; }
   path(collection, id) { return this.client.path(`${this.namespace}_${collection}`, id); }
+  async get(collection, id) {
+    return (await this.client.get(this.path(collection,id)))?.payload || null;
+  }
   async create(collection, id, payload) {
     const path = this.path(collection, id);
     return this.client.transaction(async ({ read, commit }) => {

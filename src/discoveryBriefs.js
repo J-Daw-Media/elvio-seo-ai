@@ -10,7 +10,18 @@ export const researchedBriefs = Object.freeze([
     covered: [["bedrijfsfeest", "personeelsfeest", "bedrijfsevent"], ["speech", "speeches", "toespraak", "microfoon", "soundcheck"]],
     titleIntent: ["speech", "speeches", "toespraak", "microfoon"],
     headingsIntent: ["microfoon", "soundcheck", "overdracht", "taakverdeling", "draaiboek"],
-    requiredFocus: [["speech", "speeches", "toespraak"], ["microfoon", "soundcheck"], ["signaal", "sein", "cue"], ["organisator", "eventmanager", "organisatie"], ["locatie"], ["dj"]],
+    practicalFormat: "action_checklist",
+    focusContract: {
+      headline: [["speech*", "toespraak*", "spreker*"], ["dans*", "muziek*", "feestmuziek"]],
+      context: ["bedrijfsfeest*", "personeelsfeest*", "collega*", "bedrijfsevent*", "personeelsevent*"],
+      roles: [["organisat*", "eventmanager*", "presentator*", "dagvoorzitter*", "gastheer*", "gastvrouw*", "hr", "office manager"],
+        ["locatie*", "zaal*", "venue", "huistechnic*", "technicu*", "geluidstechnic*", "techniekteam"], ["dj", "dj booth", "deejay"]],
+      actions: [
+        {name:"microphone_check", subject:["microfoon*", "mic", "geluid*", "verstaanbaar*", "soundcheck*"], action:["test*", "check*", "controleer*", "probeer*", "doorloop*", "spreek af", "oefen*"]},
+        {name:"speech_to_music_handoff", subject:["sein*", "signaal*", "cue*", "knik*", "blik*", "oogcontact", "applaus", "laatste woorden"],
+          action:["start*", "zet *", "begint*", "laat *", "neem*", "overdra*", "schakel*", "overgang", "neemt over"]},
+      ],
+    },
     imageTags: ["microphone", "speeches"], reviewedAt: "2026-11-30",
     sources: [
       { url: "https://www.bano.nl/complete-techniek-huren-voor-personeelsevent", observation: "Beschrijft het verschil tussen techniek voor ontvangst, speech, diner en DJ-set." },

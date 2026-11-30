@@ -56,7 +56,7 @@ export async function executeGeneralizedWixPublication({ candidate, draft, image
     const expectedUrl = `https://www.djelvio.nl/post/${draft.slug}`;
     let publicVerification = null;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      try { publicVerification = await publicVerifier({ url: expectedUrl, expected: { seoTitle: draft.seoTitle || draft.title, canonicalUrl: expectedUrl, h1: draft.title, h1Count: 1, ctaUrl: "https://www.djelvio.nl/contact", imageIdentity: uploaded.fileId, editorial:draft.editorial?{button:bookingButton,alt:image.altText}:null } }); if (publicVerification.verified) break; } catch (error) { if (attempt === 4) throw error; }
+      try { publicVerification = await publicVerifier({ url: expectedUrl, expected: { seoTitle: draft.seoTitle || draft.title, canonicalUrl: expectedUrl, h1: draft.title, h1Count: 1, ctaUrl: "https://www.djelvio.nl/contact", imageIdentity: uploaded.fileId, editorial:draft.editorial?{button:bookingButton,alt:image.altText,nativeListRequired:draft.editorial.sections.some(section=>section.bullets?.length>0)}:null } }); if (publicVerification.verified) break; } catch (error) { if (attempt === 4) throw error; }
       if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 3000 * (attempt + 1)));
     }
     if (publicVerification?.verified !== true) throw new Error("WIX_AUTOPILOT_PUBLIC_VERIFICATION_FAILED");

@@ -9,6 +9,7 @@ import { loadBundledCreativeStudioRegistry, verifyCreativeStudioProductionAccess
 import { executeGeneralizedWixPublication } from "./generalizedWixPublisher.js";
 import { editorialFailures } from "./editorialRicos.js";
 import { publicationSlotAt } from "./blogAutopilotPolicy.js";
+import { reuseOrGenerate } from "./publisherGenerationReceipt.js";
 
 const PROJECT = "crm2026-497707";
 const SITE_ID = "fe9762c6-cdbd-404c-ba42-c2b834b052e2";
@@ -57,7 +58,9 @@ async function storageObjectBytes({ bucket, objectName, token }) {
 export async function runProductionPublisher({ env = process.env, now = new Date(), tokenProvider = metadataAccessToken, fetchImpl = fetch } = {}) {
   const projectId = env.GOOGLE_CLOUD_PROJECT || PROJECT; const bucket = env.SEO_STORAGE_BUCKET || `${projectId}-elvio-seo-ai`;
   const mode = env.BLOG_AUTOPILOT_MODE || "readiness"; const killSwitch = String(env.BLOG_AUTOPILOT_KILL_SWITCH ?? "true").toLowerCase() !== "false";
-  if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now) || !/^seo-article:[0-9a-f]{32}$/.test(env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID || ""))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
+  if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now) ||
+      !/^seo-article:[0-9a-f]{32}$/.test(env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID || "") ||
+      ![env.BLOG_AUTOPILOT_TRIAL_GENERATION_ID,env.BLOG_AUTOPILOT_TRIAL_CONTENT_FINGERPRINT].every(value=>/^[a-f0-9]{64}$/.test(value || "")))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
   const token = await tokenProvider();
   const { latest, snapshot } = await latestSnapshot({ projectId, token, bucket });
   const credential = await secretValue({ projectId, name: env.WIX_PUBLISHER_SECRET || "elvio-seo-wix-publisher", token });
@@ -72,7 +75,11 @@ export async function runProductionPublisher({ env = process.env, now = new Date
   const incidentHistory = await incidentReader.list("publisher_incidents_v1", { limit: 100 });
   const unresolved = unresolvedIncidents(incidentHistory);
   const effectiveKillSwitch = killSwitch || (mode !== "readiness" && unresolved.length > 0);
-  const generate = (opportunity) => generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider: async () => token, projectId, fetchImpl, model: env.BLOG_GENERATION_MODEL || "gemini-3.8-flash", editorialGate:editorialFailures });
+  const model = env.BLOG_GENERATION_MODEL || "gemini-3.8-flash";
+  const generate = (opportunity) => reuseOrGenerate({
+    store, opportunity, model, approvedBusinessFacts, trialGenerationId:mode==="monitored_trial"?env.BLOG_AUTOPILOT_TRIAL_GENERATION_ID:null,
+    generate:()=>generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider: async () => token, projectId, fetchImpl, model, editorialGate:editorialFailures }),
+  });
   const publish = async ({ candidate, draft, image, ...context }) => {
     const actualNow = new Date();
     if (mode === 'monitored_trial' && !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, actualNow)) return {status:'completed_no_publication',reason:'trial_window_closed_before_write',writesToWix:0};
@@ -86,6 +93,7 @@ export async function runProductionPublisher({ env = process.env, now = new Date
       mode, killSwitch: effectiveKillSwitch, now, generate, publish, requireEditorial:true,
       discoveryInventoryComplete: existingContent.length > 0 && existingContent.every(item => item.id && item.title && item.slug && item.body),
       trialArticleId: mode === "monitored_trial" ? env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID : null,
+      trialFingerprint: mode === "monitored_trial" ? env.BLOG_AUTOPILOT_TRIAL_CONTENT_FINGERPRINT : null,
       runtimeHealth: { credentialHealth: "verified_runtime_access", creativeStudioHealth: "verified", sourceEvidenceHealth: "verified", unresolvedCriticalIncidentCount: unresolved.length },
       persistEvent: (event) => store.persistEvent(event), persistExecution: (execution) => store.persistExecution(execution),
     });

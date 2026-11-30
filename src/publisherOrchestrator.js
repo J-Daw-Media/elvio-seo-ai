@@ -29,7 +29,7 @@ export async function runPublisherPipeline({
   now = new Date(), generate, persistEvent = async () => ({ created: false }), persistExecution = async () => ({ created: false }),
   publish = null, monthlyRecords = [], slotRecords = [], exploratoryAttemptsThisMonth = 0, runtimeHealth = {},
   requireEditorial = false,
-  discoveryInventoryComplete = false, trialArticleId = null,
+  discoveryInventoryComplete = false, trialArticleId = null, trialFingerprint = null,
 } = {}) {
   if (!allowedModes.has(mode)) throw new Error("PUBLISHER_MODE_INVALID");
   // Readiness runs may be repeated while validating production. Keep each audit
@@ -56,15 +56,16 @@ export async function runPublisherPipeline({
   if (typeof generate !== "function") throw new Error("PUBLISHER_GENERATOR_REQUIRED");
   await persistEvent({ executionId, candidateId: candidate.id, state: "generation_started", at: now.toISOString() });
   const generation = await generate(candidate);
+  const generationAudit = {generationId:generation?.generationId || null,generationReused:generation?.reused || false,attemptTrace:generation?.attemptTrace || []};
   if (!generation?.validation?.passed || !generation.article) {
-    await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: generation?.validation?.errors || ["generation_failed"], generationUsage: generation?.usage || null, at: now.toISOString() });
+    await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: generation?.validation?.errors || ["generation_failed"], generationUsage: generation?.usage || null, ...generationAudit, at: now.toISOString() });
     const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "generation_or_validation_failed", discoveredCount: discovered.length, eligibleCount: selection.selected.length, generationUsage: generation?.usage || null, writesToWix: 0 };
     await persistExecution(result); return result;
   }
   const draft = prepareProductionDraft(generation.article, candidate, existingContent);
   const editorialErrors = requireEditorial ? [...editorialFailures(draft.editorial), ...articlePlanFailures(generation.article, candidate)] : [];
   if (draft.validation?.valid !== true || editorialErrors.length) {
-    await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: [...(draft.validation?.errors || []), ...editorialErrors], draft, generationUsage: generation.usage || null, at: now.toISOString() });
+    await persistEvent({ executionId, candidateId: candidate.id, state: "validation_failed", reason: [...(draft.validation?.errors || []), ...editorialErrors], generationUsage: generation.usage || null, ...generationAudit, at: now.toISOString() });
     const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: "draft_validation_failed", discoveredCount: discovered.length, eligibleCount: 0, generationUsage: generation.usage || null, writesToWix: 0 };
     await persistExecution(result); return result;
   }
@@ -79,9 +80,14 @@ export async function runPublisherPipeline({
   };
   const eligibility = evaluateAutopilotEligibility(enriched, { now, killSwitch: false, exploratoryAttemptsThisMonth });
   const state = !image.available ? "image_unavailable" : eligibility.eligible ? "eligible_for_publication" : "held";
-  await persistEvent({ executionId, candidateId: candidate.id, state, reason: image.available ? eligibility.reasons : [image.reason], candidate: enriched, draft, generationUsage: generation.usage || null, at: now.toISOString() });
+  await persistEvent({ executionId, candidateId: candidate.id, state, reason: image.available ? eligibility.reasons : [image.reason], candidate: enriched,
+    ...(eligibility.eligible ? {draft} : {}), generationUsage: generation.usage || null, ...generationAudit, at: now.toISOString() });
   if (mode === "readiness" || killSwitch || !eligibility.eligible) {
     const result = { executionId, status: "completed_no_publication", mode, killSwitch, ...runtimeHealth, reason: mode === "readiness" ? "readiness_mode" : killSwitch ? "kill_switch_active" : "candidate_held", discoveredCount: discovered.length, eligibleCount: Number(eligibility.eligible), candidateId: candidate.id, contentFingerprint: draft.contentFingerprint, generationUsage: generation.usage || null, writesToWix: 0 };
+    await persistExecution(result); return result;
+  }
+  if (mode === "monitored_trial" && trialFingerprint && draft.contentFingerprint !== trialFingerprint) {
+    const result = {executionId,status:"completed_no_publication",mode,killSwitch,...runtimeHealth,reason:"trial_verified_draft_changed",writesToWix:0};
     await persistExecution(result); return result;
   }
   if (typeof publish !== "function") throw new Error("PUBLISHER_TRANSPORT_REQUIRED");
