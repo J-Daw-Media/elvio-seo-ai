@@ -40,6 +40,9 @@ test("declaring perspective does not replace actual practitioner advice or excus
   const errors=editorialFailures(prose);
   assert.ok(errors.includes("editorial_dj_perspective"));
   assert.ok(errors.includes("editorial_unsupported_commercial_or_experience_claim"));
+  const withEquipment = sentence=>({...wedding,intro:[sentence,...wedding.intro]});
+  assert.ok(editorialFailures(withEquipment("Voor een verstaanbare toespraak heb je goed geluid. Dit vraagt om een betrouwbare draadloze microfoon.")).includes("editorial_unverified_equipment_requirement"));
+  assert.ok(!editorialFailures(withEquipment("Spreek met de locatie af welke microfoon werkt en vraag wie de gekozen set vooraf kan testen.")).includes("editorial_unverified_equipment_requirement"));
 });
 
 test("Vertex checklist maps to native Ricos and revision gets actionable feedback with its own attempt receipt",async()=>{
