@@ -19,10 +19,10 @@ export function editorialFailures(article) {
   const lists = sections.map(s => s?.bullets).filter(list => Array.isArray(list) && list.length);
   if (lists.some(l => l.length < 2 || l.length > 6 || l.some(p => typeof p !== 'string' || !words(p) || words(p) > 42) ||
       new Set(l.map(p=>clean(p).toLowerCase())).size !== l.length)) problems.push('editorial_scannability');
-  if (!sections.some(s => s?.perspective === true)) problems.push('editorial_dj_perspective');
+  if (!sections.some(s => s?.perspective === true && paragraphs(s).some(p => /\bik\s+(?:(?:als dj|vooraf|meestal|liever|eerst)\s+)?(?:let|kijk|luister|vraag|test|check|wacht|kies|spreek|stem|houd|pas|plan|bouw|maak|zet|begin|controleer|bespreek|beoordeel|gebruik|markeer)\b/i.test(p)))) problems.push('editorial_dj_perspective');
   if (words(ctaHeading) < 3 || words(ctaHeading) > 14 || words(ctaSupporting) < 9 || words(ctaSupporting) > 48 || article.ctaUrl !== bookingUrl) problems.push('editorial_booking_cta');
   const copy = [article.title, article.seoTitle, article.seoDescription, article.excerpt, ctaHeading, ctaSupporting, ...allParagraphs, ...sections.flatMap(s=>[s?.heading,s?.listHeading,...(Array.isArray(s?.bullets)?s.bullets:[])])].map(clean).join(' ');
-  if (/€|\b\d+[,.]?\d*\s*(?:euro|EUR|dB|decibel|watt|volt)\b|\b(?:vanafprijs|kortingscode|gegarandeerd|garanderen)\b|\b(dj\s*[-– ]?only|zonder (?:geluid|licht) boeken)\b|\b(?:ik heb|ik draaide|ik mocht)\b[^.!?]{0,60}\b(?:klanten|bruiloften|feesten|gedraaid)\b|\b(?:altijd inbegrepen|altijd beschikbaar|binnen (?:een uur|\d+ minuten) een offerte)\b/i.test(copy)) problems.push('editorial_unsupported_commercial_or_experience_claim');
+  if (/€|\b\d+[,.]?\d*\s*(?:euro|EUR|dB|decibel|watt|volt)\b|\b(?:vanafprijs|kortingscode|gegarandeerd|garanderen|vlekkelo(?:os|ze)|moeitelo(?:os|ze))\b|\b(dj\s*[-– ]?only|zonder (?:geluid|licht) boeken)\b|\b(?:ik heb|ik draaide|ik mocht)\b[^.!?]{0,60}\b(?:klanten|bruiloften|feesten|gedraaid)\b|\b(?:altijd inbegrepen|altijd beschikbaar|binnen (?:een uur|\d+ minuten) een offerte)\b/i.test(copy)) problems.push('editorial_unsupported_commercial_or_experience_claim');
   return problems;
 }
 

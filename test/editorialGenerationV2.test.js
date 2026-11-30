@@ -35,6 +35,13 @@ test("the schema asks for a real list only for the brief that benefits from one;
   assert.equal(body.nodes.at(-1).type,"BUTTON");
 });
 
+test("declaring perspective does not replace actual practitioner advice or excuse commercial promises",()=>{
+  const prose={...wedding,sections:wedding.sections.map(({paragraphs,...section})=>section.perspective?{...section,paragraphs:["Een DJ staat altijd klaar. De handoff verloopt vlekkeloos."]}:{...section,paragraphs})};
+  const errors=editorialFailures(prose);
+  assert.ok(errors.includes("editorial_dj_perspective"));
+  assert.ok(errors.includes("editorial_unsupported_commercial_or_experience_claim"));
+});
+
 test("Vertex checklist maps to native Ricos and revision gets actionable feedback with its own attempt receipt",async()=>{
   const prompts=[];
   const generated=await generateProductionArticle({opportunity:brief,approvedBusinessFacts:["Goedgekeurd"],projectId:"fixture",accessTokenProvider:async()=>"fixture",
