@@ -19,14 +19,19 @@ const baseResponseSchema = {
   },
 };
 
+const microphoneOwners = ["de organisator", "de technicus van de locatie", "de DJ"];
+const requiresMicCheck = opportunity => opportunity.focusContract?.actions?.some(action=>action.name === "microphone_check");
+
 export function responseSchemaFor(opportunity = {}) {
   if (opportunity.practicalFormat !== "action_checklist") return baseResponseSchema;
+  const soundcheck = requiresMicCheck(opportunity);
   return { ...baseResponseSchema, required: [...baseResponseSchema.required, "actionChecklist"], properties: {
     ...baseResponseSchema.properties,
-    actionChecklist: { type:"OBJECT", required:["heading","intro","items"], properties:{
+    actionChecklist: { type:"OBJECT", required:["heading","intro","items",...(soundcheck?["microphoneTestOwner"]:[])], properties:{
       heading:{type:"STRING",description:"Een concrete, niet herhaalde kop voor praktische actiepunten"},
       intro:{type:"STRING",description:"Een korte begeleidende zin die de checklist bruikbaar maakt"},
-      items:{type:"ARRAY",minItems:3,maxItems:5,items:{type:"STRING",description:"Eén actie, geen Markdown of lijstteken, maximaal 42 woorden"}},
+      ...(soundcheck?{microphoneTestOwner:{type:"STRING",enum:microphoneOwners,description:"Advies: bij wie kan de organisator de microfoontest beleggen? Dit is geen toezegging van een dienst."}}:{}),
+      items:{type:"ARRAY",minItems:soundcheck?2:3,maxItems:soundcheck?4:5,items:{type:"STRING",description:"Eén andere actie, geen Markdown of lijstteken, maximaal 42 woorden"}},
     }},
   }};
 }
@@ -34,7 +39,7 @@ export function responseSchemaFor(opportunity = {}) {
 const revisionAdvice = {
   editorial_distinct_intent_heading: "Zet de overdracht tussen toespraak en dansmuziek centraal in de titel en koppen. Bespreek specifiek een bedrijfsevenement.",
   editorial_role_ownership_unclear: "Schrijf duidelijk welke taak bij de organisator, de locatie of geluidstechnicus en de DJ ligt.",
-  editorial_action_missing_microphone_check: "Geef één concrete actie voor de microfoon- of geluidstest, met een verantwoordelijke.",
+  editorial_action_missing_microphone_check: "Kies een toegestane verantwoordelijke voor de microfoontest in actionChecklist.microphoneTestOwner; de schrijver hoeft geen beschikbaarheid of apparatuur toe te zeggen.",
   editorial_action_missing_speech_to_music_handoff: "Beschrijf wie het eindsignaal geeft en hoe de DJ daarop met muziek overneemt.",
   editorial_handoff_checklist_missing: "Vul actionChecklist in met drie tot vijf korte en verschillende acties, boven op de gewone secties.",
   editorial_scannability: "Maak iedere aanwezige lijst 2–6 unieke items met per item maximaal 42 woorden, of laat de lijst weg als die niets toevoegt.",
@@ -47,17 +52,25 @@ const revisionAdvice = {
 function nativeArticle(output, opportunity) {
   if (opportunity.practicalFormat !== "action_checklist" || !Array.isArray(output?.sections)) return output;
   const { actionChecklist, ...article } = output;
+  const soundcheck = requiresMicCheck(opportunity);
   if (typeof actionChecklist?.heading !== "string" || !actionChecklist.heading.trim() || typeof actionChecklist.intro !== "string" ||
-      !actionChecklist.intro.trim() || !Array.isArray(actionChecklist.items) || actionChecklist.items.length < 3 || actionChecklist.items.length > 5) {
+      !actionChecklist.intro.trim() || !Array.isArray(actionChecklist.items) ||
+      actionChecklist.items.length < (soundcheck?2:3) || actionChecklist.items.length > (soundcheck?4:5) ||
+      (soundcheck&&!microphoneOwners.includes(actionChecklist.microphoneTestOwner))) {
     return {...article, practicalChecklistStructured:false};
   }
-  return {...article, practicalChecklistStructured:true, sections:[...article.sections,{ heading:actionChecklist.heading, paragraphs:[actionChecklist.intro], bullets:actionChecklist.items }]};
+  // An editorially reviewed suggestion, not a claim about a venue or an included service.
+  const bullets = soundcheck ? [
+    `Vraag ${actionChecklist.microphoneTestOwner} om de microfoon te testen op de plek waar de spreker staat. Laat iemand achter in de zaal luisteren.`,
+    ...actionChecklist.items,
+  ] : actionChecklist.items;
+  return {...article, practicalChecklistStructured:true, sections:[...article.sections,{ heading:actionChecklist.heading, paragraphs:[actionChecklist.intro], bullets }]};
 }
 
 function promptFor(opportunity, facts) {
   const angle = opportunity.distinctiveAngle ? `\nDoelgroep: ${opportunity.audience}\nUitwerking: ${opportunity.distinctiveAngle}\nAfbakening: ${opportunity.editorialBrief}\nOnderbouwing voor de redacteur (geen marktcijfers of claims over DJ Elvio): ${(opportunity.supportingSources || []).map(s => s.observation).join(' ')}\nMogelijke interne links: ${(opportunity.suggestedInternalLinks || []).join(' ')}` : "";
   const format = opportunity.practicalFormat === "action_checklist"
-    ? "Maak gewone redactionele secties en daarnaast actionChecklist met 3–5 beknopte, verschillende acties. Geef expliciet aan wie de microfoon controleert, wie het einde van de toespraak aangeeft en wat de DJ daarna doet. De lezer moet weten wat de organisator, de locatie en de DJ vóór de avond afspreken. Verplaats de checklist niet naar een alinea."
+    ? "Maak gewone redactionele secties en daarnaast actionChecklist. Kies microphoneTestOwner als aanspreekpunt voor de soundcheck. De publicatielaag schrijft de bijbehorende teststap. Geef in items twee tot vier andere acties; herhaal de teststap niet. Benoem wie het einde van de toespraak aangeeft en wat de DJ daarna doet. De lezer moet weten wat de organisator, de locatie en de DJ vooraf afspreken."
     : "Gebruik alleen lijstjes, checklists en emoji’s als zij het onderwerp duidelijker maken. Zet een optionele lijst in bullets, zonder Markdown; per item maximaal 42 woorden.";
   return `Schrijf een praktisch, professioneel Nederlands artikel voor Allround DJ Elvio.\nOnderwerp: ${opportunity.topic}\nZoekintentie: ${opportunity.searchIntent}\nCommercieel doel: ${opportunity.commercialObjective}\nEvidence-ID voor evidenceRefs: ${opportunity.evidence.id}\nGerelateerde zoekvragen (geen bewijs van volume voor dit artikel): ${(opportunity.relatedQueries || []).map(i=>i.query).join('; ') || 'geen'}${angle}\nGoedgekeurde feiten:\n${facts.map(i=>`- ${i}`).join('\n')}\n\nOpen kort en specifiek. Kies duidelijke koppen en korte alinea’s. ${format} Geef praktisch DJ-advies vanuit vakkennis (perspective=true), zonder ervaringen te verzinnen. Beschrijf keuzes en afstemming als advies, niet als toezegging over apparatuur, technische grenswaarden, levertijden, muziek of beschikbaarheid. Geen prijzen, kortingen, algemene beschikbaarheid, pakketten, garanties, testimonials of verzonnen ervaring. Presenteer stockfoto’s nooit als eigen evenementen; de publicatielaag kiest de goedgekeurde hero. Complete drive-in met professioneel geluid en licht is het uitgangspunt; bied geen DJ-only pakket aan. Eindig met een uitnodigende ctaHeading en ctaSupporting en het exacte ctaUrl https://www.djelvio.nl/contact. De publicatielaag maakt de native offerteknop. Alleen de Wix-titel is H1.`;
 }

@@ -1,6 +1,6 @@
 import { sha256 } from "./identity.js";
 
-export const articleSchemaVersion = "elvio-seo-article-v2";
+export const articleSchemaVersion = "elvio-seo-article-v3";
 
 function shape(article, errors) {
   const sections=Array.isArray(article?.sections) ? article.sections : [];
