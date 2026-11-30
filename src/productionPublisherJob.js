@@ -7,13 +7,15 @@ import { runPublisherPipeline } from "./publisherOrchestrator.js";
 import { generateProductionArticle } from "./vertexArticleGenerator.js";
 import { loadBundledCreativeStudioRegistry, verifyCreativeStudioProductionAccess } from "./creativeStudioProduction.js";
 import { executeGeneralizedWixPublication } from "./generalizedWixPublisher.js";
+import { editorialFailures } from "./editorialRicos.js";
+import { publicationSlotAt } from "./blogAutopilotPolicy.js";
 
 const PROJECT = "crm2026-497707";
 const SITE_ID = "fe9762c6-cdbd-404c-ba42-c2b834b052e2";
 const approvedBusinessFacts = Object.freeze([
   "Allround DJ Elvio heeft meer dan 20 jaar ervaring als DJ.",
   "De muzikale invulling wordt per aanvraag afgestemd op het evenement, de locatie en de gasten.",
-  "Afhankelijk van de aanvraag is DJ-only of een complete drive-in met professioneel geluid en licht mogelijk.",
+  "De complete drive-in met professioneel geluid en licht is het standaardaanbod.",
   "Beschikbaarheid en de exacte uitvoering worden altijd per aanvraag bevestigd.",
 ]);
 
@@ -35,10 +37,12 @@ async function secretValue({ projectId, name, token }) {
 }
 
 async function wixInventory(credential) {
-  const response = await fetch("https://www.wixapis.com/blog/v3/posts/query", { method: "POST", headers: { authorization: credential, "wix-site-id": SITE_ID, "content-type": "application/json" }, body: JSON.stringify({ query: { paging: { limit: 100 } }, fieldsets: ["URL"] }), signal: AbortSignal.timeout(15_000) });
+  const response = await fetch("https://www.wixapis.com/blog/v3/posts/query", { method: "POST", headers: { authorization: credential, "wix-site-id": SITE_ID, "content-type": "application/json" }, body: JSON.stringify({ query: { paging: { limit: 100 } }, fieldsets: ["URL","RICH_CONTENT"] }), signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`PUBLISHER_WIX_INVENTORY_HTTP_${response.status}`);
   const payload = await response.json();
-  return (payload.posts || []).map((item) => ({ id: item.id, title: item.title, slug: item.seoSlug || item.slug, url: item.url, body: "" }));
+  if (!Array.isArray(payload.posts) || payload.posts.length >= 100) throw new Error('PUBLISHER_WIX_INVENTORY_NOT_EXHAUSTIVE');
+  const nodeText=(nodes=[])=>nodes.map(node=>node.textData?.text || nodeText(node.nodes || [])).join(' ');
+  return payload.posts.map((item) => ({ id: item.id, title: item.title, slug: item.seoSlug || item.slug, url: item.url, body: nodeText(item.richContent?.nodes).slice(0,50000) }));
 }
 
 async function storageObjectBytes({ bucket, objectName, token }) {
@@ -49,6 +53,7 @@ async function storageObjectBytes({ bucket, objectName, token }) {
 export async function runProductionPublisher({ env = process.env, now = new Date(), tokenProvider = metadataAccessToken, fetchImpl = fetch } = {}) {
   const projectId = env.GOOGLE_CLOUD_PROJECT || PROJECT; const bucket = env.SEO_STORAGE_BUCKET || `${projectId}-elvio-seo-ai`;
   const mode = env.BLOG_AUTOPILOT_MODE || "readiness"; const killSwitch = String(env.BLOG_AUTOPILOT_KILL_SWITCH ?? "true").toLowerCase() !== "false";
+  if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
   const token = await tokenProvider();
   const { latest, snapshot } = await latestSnapshot({ projectId, token, bucket });
   const credential = await secretValue({ projectId, name: env.WIX_PUBLISHER_SECRET || "elvio-seo-wix-publisher", token });
@@ -63,16 +68,18 @@ export async function runProductionPublisher({ env = process.env, now = new Date
   const incidentHistory = await incidentReader.list("publisher_incidents_v1", { limit: 100 });
   const unresolved = unresolvedIncidents(incidentHistory);
   const effectiveKillSwitch = killSwitch || (mode !== "readiness" && unresolved.length > 0);
-  const generate = (opportunity) => generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider: async () => token, projectId, fetchImpl, model: env.BLOG_GENERATION_MODEL || "gemini-3.8-flash" });
+  const generate = (opportunity) => generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider: async () => token, projectId, fetchImpl, model: env.BLOG_GENERATION_MODEL || "gemini-3.8-flash", editorialGate:editorialFailures });
   const publish = async ({ candidate, draft, image, ...context }) => {
+    const actualNow = new Date();
+    if (mode === 'monitored_trial' && !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, actualNow)) return {status:'completed_no_publication',reason:'trial_window_closed_before_write',writesToWix:0};
     const objectName = `${String(env.CREATIVE_STUDIO_OBJECT_PREFIX || "elvio-seo-ai/creative-studio/approved-assets").replace(/\/$/, "")}/${image.fileName}`;
     const imageBytes = await storageObjectBytes({ bucket, objectName, token });
-    return executeGeneralizedWixPublication({ candidate, draft, image, imageBytes, credential, ledger, killSwitch, fetchImpl, ...context });
+    return executeGeneralizedWixPublication({ candidate, draft, image, imageBytes, credential, ledger, killSwitch:effectiveKillSwitch, fetchImpl, ...context, now:actualNow });
   };
   try {
     const result = await runPublisherPipeline({
       evidence: snapshot.evidence || [], existingContent, assets, sourceFingerprint: latest.snapshotChecksum,
-      mode, killSwitch: effectiveKillSwitch, now, generate, publish,
+      mode, killSwitch: effectiveKillSwitch, now, generate, publish, requireEditorial:true,
       runtimeHealth: { credentialHealth: "verified_runtime_access", creativeStudioHealth: "verified", sourceEvidenceHealth: "verified", unresolvedCriticalIncidentCount: unresolved.length },
       persistEvent: (event) => store.persistEvent(event), persistExecution: (execution) => store.persistExecution(execution),
     });
@@ -86,6 +93,10 @@ export async function runProductionPublisher({ env = process.env, now = new Date
     await store.persistIncident({ state: "open", code: sanitizeIncidentCode(error), createdAt: now.toISOString(), killSwitchRequired: true });
     throw error;
   }
+}
+
+export function trialSlotAllowed(slotKey, now) {
+  return /^\d{4}-\d{2}:day-(03|08|13|18|23|28)$/.test(slotKey || '') && publicationSlotAt(now)?.key === slotKey;
 }
 
 function unresolvedIncidents(records = []) {

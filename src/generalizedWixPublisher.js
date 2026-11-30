@@ -4,6 +4,7 @@ import { uploadVerifiedImage } from "./wixMedia.js";
 import { evaluatePublicationWindow } from "./blogAutopilotPolicy.js";
 import { verifyPublicArticle } from "./publicPageVerification.js";
 import { createHash } from "node:crypto";
+import { assertEditorialRoundTrip, bookingButton, buildEditorialRicos } from './editorialRicos.js';
 
 const SITE_ID = "fe9762c6-cdbd-404c-ba42-c2b834b052e2";
 
@@ -22,30 +23,41 @@ export async function executeGeneralizedWixPublication({ candidate, draft, image
   if (createHash("sha256").update(imageBytes).digest("hex") !== image.checksum) throw new Error("WIX_AUTOPILOT_PREFLIGHT_IMAGE_CHECKSUM_MISMATCH");
   if (typeof credential !== "string" || !credential.trim()) throw new Error("WIX_AUTOPILOT_PREFLIGHT_CREDENTIAL_MISSING");
   if (typeof ledger?.reserve !== "function" || typeof ledger?.transition !== "function") throw new Error("WIX_AUTOPILOT_PREFLIGHT_LEDGER_UNAVAILABLE");
+  if (draft.editorial) buildEditorialRicos(draft.editorial,{id:'verified-after-wix-media',width:image.width,height:image.height,altText:image.altText});
   const reservation = await ledger.reserve({ monthKey: window.slot.monthKey, slotKey: window.slot.key, articleId: candidate.stableArticleId, contentFingerprint: candidate.contentFingerprint, exploratory: candidate.evidenceCategory === "evidence_backed_exploratory_opportunity" });
   if (!reservation.created) return { status: reservation.record?.state || "replay_blocked", reason: "existing_reservation", writesToWix: 0 };
   let record = reservation.record; const headers = { authorization: credential, "wix-site-id": SITE_ID, "content-type": "application/json" };
   try {
-    const query = await json(fetchImpl, "https://www.wixapis.com/blog/v3/draft-posts/query", { method: "POST", headers, body: JSON.stringify({ query: { filter: { seoSlug: { $eq: draft.slug } }, paging: { limit: 10 } }, fieldsets: ["RICH_CONTENT", "URL"] }) });
-    if ((query.draftPosts || []).length) throw new Error("WIX_AUTOPILOT_DUPLICATE_DRAFT");
+    const query = await json(fetchImpl, "https://www.wixapis.com/blog/v3/draft-posts/query", { method: "POST", headers, body: JSON.stringify({ query: { paging: { limit: 100 } }, fieldsets: ["URL"] }) });
+    if (!Array.isArray(query.draftPosts) || query.draftPosts.length >= 100) throw new Error('WIX_DRAFT_INVENTORY_NOT_EXHAUSTIVE');
+    if (query.draftPosts.some(item=>(item.seoSlug||item.slug)===draft.slug || item.title===draft.title)) throw new Error("WIX_AUTOPILOT_DUPLICATE_DRAFT");
     record = await ledger.transition(record.version, "image_request_started", { id: record.id, requestCounts: { image: 1, draft: 0, publish: 0 } });
     const uploaded = await uploadVerifiedImage({ fetchImpl, credential, siteId: SITE_ID, bytes: imageBytes, fileName: image.fileName, mimeType: image.mimeType });
     const wix = buildWixDraftPayload(draft, { sourceUrl: uploaded.mediaUrl });
+    if (draft.editorial) {
+      const {fileId:id,mediaUrl:url}=uploaded;
+      if (!url || !url.startsWith('https://static.wixstatic.com/media/')) throw new Error('WIX_EDITORIAL_ASSET_URL_INVALID');
+      const {width,height,altText}=image;
+      wix.payload.draftPost.media={wixMedia:{image:{id,url,width,height}},displayed:true,custom:true,altText};
+      wix.payload.draftPost.richContent=buildEditorialRicos(draft.editorial,{id,width,height,altText});
+    }
     record = await ledger.transition(record.version, "draft_request_started", { id: record.id, requestCounts: { image: 1, draft: 1, publish: 0 }, wixImageFileId: uploaded.fileId });
     const created = await json(fetchImpl, "https://www.wixapis.com/blog/v3/draft-posts", { method: "POST", headers, body: JSON.stringify({ ...wix.payload, publish: false }) });
     if (!created.draftPost?.id) throw new Error("WIX_AUTOPILOT_DRAFT_RESPONSE_UNCERTAIN");
     record = await ledger.transition(record.version, "draft_created", { id: record.id, wixDraftId: created.draftPost.id });
     const retrieved = await json(fetchImpl, `https://www.wixapis.com/blog/v3/draft-posts/${encodeURIComponent(record.wixDraftId)}?fieldsets=RICH_CONTENT&fieldsets=URL`, { method: "GET", headers });
     const verification = verifyRetrievedDraft(retrieved.draftPost, wix.payload.draftPost, record.wixDraftId, SITE_ID);
+    if (draft.editorial) assertEditorialRoundTrip(retrieved.draftPost.richContent,wix.payload.draftPost.richContent);
     record = await ledger.transition(record.version, "draft_verified", { id: record.id, draftVerification: verification });
     record = await ledger.transition(record.version, "publication_request_started", { id: record.id, requestCounts: { image: 1, draft: 1, publish: 1 } });
     const published = await json(fetchImpl, `https://www.wixapis.com/blog/v3/draft-posts/${encodeURIComponent(record.wixDraftId)}/publish`, { method: "POST", headers, body: "{}" });
-    if (!published.postId) throw new Error("WIX_AUTOPILOT_PUBLISH_RESPONSE_UNCERTAIN");
+    if (published.postId !== record.wixDraftId) throw new Error("WIX_AUTOPILOT_PUBLISH_RESPONSE_UNCERTAIN");
     record = await ledger.transition(record.version, "published", { id: record.id, wixPostId: published.postId });
     const expectedUrl = `https://www.djelvio.nl/post/${draft.slug}`;
     let publicVerification = null;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      try { publicVerification = await publicVerifier({ url: expectedUrl, expected: { seoTitle: draft.seoTitle || draft.title, canonicalUrl: expectedUrl, h1: draft.title, h1Count: 1, ctaUrl: "https://www.djelvio.nl/contact", imageIdentity: uploaded.fileId } }); if (publicVerification.verified) break; } catch (error) { if (attempt === 4) throw error; await new Promise((resolve) => setTimeout(resolve, 3000 * (attempt + 1))); }
+      try { publicVerification = await publicVerifier({ url: expectedUrl, expected: { seoTitle: draft.seoTitle || draft.title, canonicalUrl: expectedUrl, h1: draft.title, h1Count: 1, ctaUrl: "https://www.djelvio.nl/contact", imageIdentity: uploaded.fileId, editorial:draft.editorial?{button:bookingButton,alt:image.altText}:null } }); if (publicVerification.verified) break; } catch (error) { if (attempt === 4) throw error; }
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 3000 * (attempt + 1)));
     }
     if (publicVerification?.verified !== true) throw new Error("WIX_AUTOPILOT_PUBLIC_VERIFICATION_FAILED");
     record = await ledger.transition(record.version, "publicly_verified", { id: record.id, publicUrl: expectedUrl, publicVerification });
