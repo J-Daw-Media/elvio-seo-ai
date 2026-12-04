@@ -1,4 +1,5 @@
 import { sha256 } from './identity.js';
+import { bodyFontFacts, withSoroBodyTypography } from './soroBodyTypography.js';
 
 export const bookingUrl = 'https://www.djelvio.nl/contact';
 export const bookingButton = 'Vraag een offerte aan';
@@ -50,7 +51,7 @@ export function buildEditorialRicos(article, hero) {
       styles:{borderRadius:30,borderColor:'#E62214',textColor:'#FFFFFF',textColorHover:'#E62214',backgroundColor:'#E62214',backgroundColorHover:'#FFFFFF',buttonSize:'LARGE'},
       text:bookingButton,link:{url:'/contact',target:'SELF'}},
   });
-  return {nodes};
+  return withSoroBodyTypography({nodes});
 }
 
 export function richFacts(richContent) {
@@ -66,4 +67,5 @@ export function richFacts(richContent) {
 }
 export function assertEditorialRoundTrip(actual, expected) {
   if (sha256(richFacts(actual)) !== sha256(richFacts(expected))) throw new Error('WIX_EDITORIAL_RICOS_ROUNDTRIP_MISMATCH');
+  if (sha256(bodyFontFacts(actual)) !== sha256(bodyFontFacts(expected))) throw new Error('WIX_EDITORIAL_BODY_TYPOGRAPHY_ROUNDTRIP_MISMATCH');
 }
