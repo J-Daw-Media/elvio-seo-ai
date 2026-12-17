@@ -29,7 +29,8 @@ export const commercialPages = Object.freeze([
 const DAY = 86_400_000;
 const normalize = (s) => String(s || "").normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const brand = /\b(?:elvio|j daw media|jdawmedia|djelvio)\b/;
-const dateOnly = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && Number.isFinite(Date.parse(s)) ? s : null;
+const dateOnly = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && Number.isFinite(Date.parse(s)) &&
+  new Date(s).toISOString().slice(0,10) === s ? s : null;
 const addDays = (date, n) => new Date(Date.parse(date) + DAY*n).toISOString().slice(0,10);
 const localDate = (now) => new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Amsterdam",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 
@@ -47,7 +48,7 @@ function cleanQuery(value) {
   return q.length >= 3 && q.split(" ").length <= 14 ? q : null;
 }
 
-export function usableGrowthRows(snapshot, now = new Date()) {
+export function usableGrowthRows(snapshot, now = new Date(), maximumAgeDays = 61) {
   const provider = snapshot?.sources?.find(s => s.source === "google_search_console");
   if (provider?.status !== "available") return [];
   const today = localDate(now);
@@ -61,7 +62,7 @@ export function usableGrowthRows(snapshot, now = new Date()) {
     const path = localPath(row.landingPage);
     const impressions = Number(row.metrics?.impressions);
     const clicks = Number(row.metrics?.clicks);
-    if (!date || date > today || Date.parse(today)-Date.parse(date) > 61*DAY || !q || brand.test(q) || !path ||
+    if (!date || date > today || Date.parse(today)-Date.parse(date) > maximumAgeDays*DAY || !q || brand.test(q) || !path ||
         !Number.isSafeInteger(impressions) || impressions < 1 || !Number.isSafeInteger(clicks) || clicks < 0 || clicks > impressions) continue;
     // Evolving snapshots can re-key a repeated row; its GA dimensions, not only its ID, must be unique.
     const key = JSON.stringify([q,path,date,keys[3] || null,keys[4] || null]);
@@ -70,6 +71,43 @@ export function usableGrowthRows(snapshot, now = new Date()) {
     rows.push({q,path,date,impressions,clicks,ref:row.id});
   }
   return rows;
+}
+
+// A historical snapshot must independently cover the requested window. Never
+// concatenate truncated, differently scoped, or overlapping exports.
+function comparableCoverage(snapshot, start, end) {
+  const provider = snapshot?.sources?.find(s => s.source === "google_search_console");
+  if (provider?.status !== "available" || provider.property !== "sc-domain:djelvio.nl" ||
+      !Number.isSafeInteger(provider.rows) || provider.rows < 1 || provider.rows >= 25_000 ||
+      !dateOnly(snapshot.measurementPeriod?.startDate) || snapshot.measurementPeriod.startDate > start ||
+      !dateOnly(snapshot.measurementPeriod?.endDate) || snapshot.measurementPeriod.endDate < end) return false;
+  const sourceRows = snapshot.evidence?.filter(r => r.source === "google_search_console") || [];
+  return sourceRows.length === provider.rows && sourceRows.every(row =>
+    row.collectionVersion === "gsc-v1" && row.metrics?.keys?.length === 5 && dateOnly(row.metrics.keys[2])) &&
+    sourceRows.some(r => r.metrics.keys[2] >= end);
+}
+
+function compareWindows({snapshot, history, start, end, now}) {
+  const priorEnd = addDays(start,-1), priorStart = addDays(priorEnd,-27);
+  if (!comparableCoverage(snapshot,start,end)) return null;
+  const captured = history.find(h=>comparableCoverage(h.snapshot,priorStart,priorEnd));
+  if (!captured) return null;
+  const inWindow = (snap, from, to) => usableGrowthRows(snap,now,70).filter(row=>row.date>=from&&row.date<=to);
+  const current = inWindow(snapshot,start,end), previous = inWindow(captured.snapshot,priorStart,priorEnd);
+  if (!current.length || !previous.length) return null;
+  const deltas = (currentRows, priorRows) => {
+    if (!currentRows.length || !priorRows.length) return null;
+    const nowMetrics = metrics(currentRows), before = metrics(priorRows);
+    return { current:nowMetrics, previous:before,
+      delta:{impressions:nowMetrics.impressions-before.impressions,clicks:nowMetrics.clicks-before.clicks} };
+  };
+  return { scope:"disclosed_nonbrand_not_property_totals", days:28,
+    periods:{current:{start,end},previous:{start:priorStart,end:priorEnd,sourceChecksum:captured.sourceChecksum}},
+    nonBrand:deltas(current,previous), pages:commercialPages.map(p=>({path:p.path,
+      landingPage:deltas(current.filter(r=>r.path===p.path),previous.filter(r=>r.path===p.path)),
+      intentCluster:deltas(current.filter(r=>r.path===p.path&&p.terms.includes(r.q)),
+        previous.filter(r=>r.path===p.path&&p.terms.includes(r.q)))})),
+    interpretation:"descriptive_not_causal" };
 }
 
 function metrics(rows) {
@@ -84,7 +122,7 @@ const decisions = [
   { id:"multilingual", terms:/\b(?:internationale|tweetalig|meertalig|bilingual|international|english)\b/, stage:"guest_coordination" },
 ];
 
-export function buildGrowthReview({snapshot, sourceChecksum, now = new Date()}={}) {
+export function buildGrowthReview({snapshot, sourceChecksum, history = [], now = new Date()}={}) {
   const rows = usableGrowthRows(snapshot,now);
   const measuredEnd = rows.map(r=>r.date).sort().at(-1) || null;
   const start = measuredEnd ? addDays(measuredEnd,-27) : null;
@@ -113,7 +151,9 @@ export function buildGrowthReview({snapshot, sourceChecksum, now = new Date()}={
   }
   return { schemaVersion:GROWTH_POLICY, sourceChecksum:sourceChecksum || null, at:now.toISOString(),
     observation:{state:finalized28?"available_disclosed_queries_only":"unavailable",start:finalized28?start:null,end:finalized28?measuredEnd:null,
-      metrics:finalized28?metrics(windowRows):null, comparison:null, attribution:null, generativeAi:null },
+      metrics:finalized28?metrics(windowRows):null,
+      comparison:finalized28?compareWindows({snapshot,history,start,end:measuredEnd,now}):null,
+      attribution:null, generativeAi:null },
     pages:byPage, researchLeads:leads.sort((a,b)=>b.evidence.impressions-a.evidence.impressions).slice(0,10),
     holds:{siteBody:"requires_isolated_page_level_release_path", englishIndexing:"protected", indexingRequests:"human_or_documented_isolated_route_only"},
   };
