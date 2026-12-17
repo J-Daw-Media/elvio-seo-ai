@@ -126,7 +126,8 @@ export function qualifyDiscovery({ evidence = [], existingContent = [], assets =
     const organicSessions = orgRows.length ? orgRows.reduce((n,x) => n + Number(x.metrics.sessions || 0), 0) : null;
     records.push({
       ...baseRecord(row, sourceFingerprint, evaluatedAt), searchIntent: row.intent, opportunityType: row.kind,
-      state: row.kind === "existing_article" ? "existing_page_optimization_recommended" : "owner_approval_required",
+      state: "existing_page_optimization_recommended",
+      optimizationAuthorization: row.kind === "commercial_landing_page" ? "routine_with_production_guards" : "existing_article_only",
       reason: "first_party_search_matches_existing_page", evidenceStrength: "sufficient", evidenceCategory: categories.existingPage,
       existingPageBetterTarget: true, commercialObjective: "qualified_direct_inquiry",
       existingContentOverlap: { path:row.path }, suggestedImprovement: row.recommendation, relatedQueries, organicSessions,
