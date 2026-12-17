@@ -25,7 +25,9 @@ test("distinct narrow planning intent survives generic neighbouring content and 
   assert.equal(brief.approvedImagery[0], "pexels-17722679-v1");
   const commercial = found.find(r => r.opportunityType === "commercial_landing_page");
   assert.equal(commercial.organicSessions, 2);
-  assert.equal(commercial.state, "owner_approval_required");
+  assert.equal(commercial.state, "existing_page_optimization_recommended");
+  assert.equal(commercial.optimizationAuthorization, "routine_with_production_guards");
+  assert.equal(selectAutopilotTopics({opportunities:[commercial],now}).selected.length,0);
   assert.equal(selectAutopilotTopics({opportunities:found, now}).selected.length, 1);
 });
 

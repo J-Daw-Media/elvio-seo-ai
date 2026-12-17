@@ -10,6 +10,9 @@ import { executeGeneralizedWixPublication } from "./generalizedWixPublisher.js";
 import { editorialFailures } from "./editorialRicos.js";
 import { publicationSlotAt } from "./blogAutopilotPolicy.js";
 import { reuseOrGenerate } from "./publisherGenerationReceipt.js";
+import { buildGrowthReview } from "./soroGrowth.js";
+import { stableId } from "./identity.js";
+import { readWixPublicMetadata, runSlotMetadata, wixStaticMetadataClient } from "./wixStaticGrowth.js";
 
 const PROJECT = "crm2026-497707";
 const SITE_ID = "fe9762c6-cdbd-404c-ba42-c2b834b052e2";
@@ -58,6 +61,7 @@ async function storageObjectBytes({ bucket, objectName, token }) {
 export async function runProductionPublisher({ env = process.env, now = new Date(), tokenProvider = metadataAccessToken, fetchImpl = fetch } = {}) {
   const projectId = env.GOOGLE_CLOUD_PROJECT || PROJECT; const bucket = env.SEO_STORAGE_BUCKET || `${projectId}-elvio-seo-ai`;
   const mode = env.BLOG_AUTOPILOT_MODE || "readiness"; const killSwitch = String(env.BLOG_AUTOPILOT_KILL_SWITCH ?? "true").toLowerCase() !== "false";
+  if (mode==="full" && !publicationSlotAt(now)) return {status:"completed_no_publication",reason:"outside_authorized_slot",writesToWix:0};
   if (mode === 'monitored_trial' && (killSwitch || !trialSlotAllowed(env.BLOG_AUTOPILOT_TRIAL_SLOT_KEY, now) ||
       !/^seo-article:[0-9a-f]{32}$/.test(env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID || "") ||
       ![env.BLOG_AUTOPILOT_TRIAL_GENERATION_ID,env.BLOG_AUTOPILOT_TRIAL_CONTENT_FINGERPRINT].every(value=>/^[a-f0-9]{64}$/.test(value || "")))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
@@ -76,6 +80,25 @@ export async function runProductionPublisher({ env = process.env, now = new Date
   const unresolved = unresolvedIncidents(incidentHistory);
   const effectiveKillSwitch = killSwitch || (mode !== "readiness" && unresolved.length > 0);
   const model = env.BLOG_GENERATION_MODEL || "gemini-3.8-flash";
+  let growth = null;
+  let growthReview = null;
+  const auditOnly = mode === "readiness" && env.SORO_GROWTH_AUDIT_ONLY === "true";
+  const slot = publicationSlotAt(now);
+  if (auditOnly || (mode === "full" && slot)) {
+    try {
+      const review = buildGrowthReview({snapshot, sourceChecksum:latest.snapshotChecksum, now});
+      growthReview = review;
+      const reviewId = stableId("soro-growth-review", {slot:auditOnly ? "readiness" : slot.key, source:latest.snapshotChecksum});
+      const stored = await store.create("growth_reviews_v2",reviewId,{...review,id:reviewId,slot:auditOnly ? null : slot.key});
+      growth = { reviewId, state:stored.created?"recorded":"existing_review", observation:review.observation.state,
+        metadataCandidates:review.pages.filter(p=>p.state==="metadata_candidate").length, researchLeads:review.researchLeads.length };
+    } catch {
+      // These derived reports cannot decide if an existing article slot may run.
+      growth = {state:"growth_review_unavailable"};
+    }
+    if (auditOnly) return {status:growth.state==="growth_review_unavailable"?"growth_readiness_unavailable":"growth_readiness_verified",
+      growth, sourceSnapshot:latest.snapshotObject, sourceChecksum:latest.snapshotChecksum, writesToWix:0};
+  }
   const generate = (opportunity) => reuseOrGenerate({
     store, opportunity, model, approvedBusinessFacts, trialGenerationId:mode==="monitored_trial"?env.BLOG_AUTOPILOT_TRIAL_GENERATION_ID:null,
     generate:()=>generateProductionArticle({ opportunity, approvedBusinessFacts, accessTokenProvider: async () => token, projectId, fetchImpl, model, editorialGate:editorialFailures }),
@@ -102,7 +125,19 @@ export async function runProductionPublisher({ env = process.env, now = new Date
         await store.persistIncident({ state: "resolved", code: incident.code, resolvesIncidentId: incident.id || null, createdAt: now.toISOString(), killSwitchRequired: false });
       }
     }
-    return { ...result, sourceSnapshot: latest.snapshotObject, sourceChecksum: latest.snapshotChecksum, model: env.BLOG_GENERATION_MODEL || "gemini-3.8-flash", creativeAssetsVerified: creative.verifiedAssets, configuredKillSwitch: killSwitch, killSwitch: effectiveKillSwitch, siteId: SITE_ID };
+    let websiteMetadata = {state:"observation_only"};
+    if (mode==="full" && growthReview && !effectiveKillSwitch && slot &&
+        env.SORO_GROWTH_METADATA==="enabled" && typeof result.writesToWix==="number" &&
+        result.writesToWix===0 && result.status==="completed_no_publication") {
+      try {
+        websiteMetadata=await runSlotMetadata({enabled:true,killSwitch:effectiveKillSwitch,slot,review:growthReview,store,now,
+          client:wixStaticMetadataClient({credential,fetchImpl}),
+          readPublic:path=>readWixPublicMetadata(path,{fetchImpl})});
+      } catch {
+        websiteMetadata={state:"held_no_retry",reason:"static_metadata_scope_or_public_verification_unavailable"};
+      }
+    }
+    return { ...result, growth, websiteMetadata, sourceSnapshot: latest.snapshotObject, sourceChecksum: latest.snapshotChecksum, model: env.BLOG_GENERATION_MODEL || "gemini-3.8-flash", creativeAssetsVerified: creative.verifiedAssets, configuredKillSwitch: killSwitch, killSwitch: effectiveKillSwitch, siteId: SITE_ID };
   } catch (error) {
     await store.persistIncident({ state: "open", code: sanitizeIncidentCode(error), createdAt: now.toISOString(), killSwitchRequired: true });
     throw error;
