@@ -11,6 +11,8 @@ import { editorialFailures } from "./editorialRicos.js";
 import { publicationSlotAt } from "./blogAutopilotPolicy.js";
 import { reuseOrGenerate } from "./publisherGenerationReceipt.js";
 import { buildGrowthReview } from "./soroGrowth.js";
+import { researchGrowthLeads } from "./soroResearch.js";
+import { verifiedWixGrowthAppToken } from "./wixGrowthAppIdentity.js";
 import { stableId } from "./identity.js";
 import { readWixPublicMetadata, runSlotMetadata, wixStaticMetadataClient } from "./wixStaticGrowth.js";
 
@@ -28,10 +30,25 @@ async function readJson(url, token) { const response = await fetch(url, { header
 async function latestSnapshot({ projectId, token, bucket }) {
   const reader = new FirestoreInterfaceReader({ projectId, accessTokenProvider: async () => token, maxRecords: 100 });
   const executions = await reader.list("executions", { limit: 100 });
-  const latest = executions.filter((item) => item.snapshotObject).sort((a, b) => String(b.generatedAt).localeCompare(String(a.generatedAt)))[0];
+  const snapshots = executions.filter((item) => item.snapshotObject).sort((a, b) => String(b.generatedAt).localeCompare(String(a.generatedAt)));
+  const latest = snapshots[0];
   if (!latest) throw new Error("PUBLISHER_SNAPSHOT_NOT_FOUND");
-  const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(latest.snapshotObject)}?alt=media`;
-  return { latest, snapshot: await readJson(url, token) };
+  const readSnapshot = item => readJson(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(item.snapshotObject)}?alt=media`,token);
+  return { latest, snapshot: await readSnapshot(latest), snapshots, readSnapshot };
+}
+
+export async function boundedGrowthHistory({snapshots, latest, readSnapshot}) {
+  const end = Date.parse(latest.measurementPeriod?.endDate);
+  if (!Number.isFinite(end)) return [];
+  const candidates = snapshots.filter(item => {
+    const gap = (end - Date.parse(item.measurementPeriod?.endDate))/86_400_000;
+    return item.snapshotObject !== latest.snapshotObject && /^[a-f0-9]{64}$/.test(item.snapshotChecksum || "") &&
+      gap >= 23 && gap <= 30;
+  }).slice(0,2);
+  const outcomes = await Promise.allSettled(candidates.map(async item=>({
+    sourceChecksum:item.snapshotChecksum, snapshot:await readSnapshot(item),
+  })));
+  return outcomes.filter(result=>result.status==="fulfilled").map(result=>result.value);
 }
 
 async function secretValue({ projectId, name, token }) {
@@ -66,7 +83,7 @@ export async function runProductionPublisher({ env = process.env, now = new Date
       !/^seo-article:[0-9a-f]{32}$/.test(env.BLOG_AUTOPILOT_TRIAL_ARTICLE_ID || "") ||
       ![env.BLOG_AUTOPILOT_TRIAL_GENERATION_ID,env.BLOG_AUTOPILOT_TRIAL_CONTENT_FINGERPRINT].every(value=>/^[a-f0-9]{64}$/.test(value || "")))) return {status:'completed_no_publication',reason:'unarmed_or_outside_exact_trial_slot',writesToWix:0};
   const token = await tokenProvider();
-  const { latest, snapshot } = await latestSnapshot({ projectId, token, bucket });
+  const { latest, snapshot, snapshots, readSnapshot } = await latestSnapshot({ projectId, token, bucket });
   const credential = await secretValue({ projectId, name: env.WIX_PUBLISHER_SECRET || "elvio-seo-wix-publisher", token });
   const existingContent = await wixInventory(credential);
   const assets = loadBundledCreativeStudioRegistry();
@@ -86,12 +103,16 @@ export async function runProductionPublisher({ env = process.env, now = new Date
   const slot = publicationSlotAt(now);
   if (auditOnly || (mode === "full" && slot)) {
     try {
-      const review = buildGrowthReview({snapshot, sourceChecksum:latest.snapshotChecksum, now});
+      const history = await boundedGrowthHistory({snapshots,latest,readSnapshot});
+      const review = buildGrowthReview({snapshot, sourceChecksum:latest.snapshotChecksum, history, now});
+      review.independentResearch = await researchGrowthLeads({leads:review.researchLeads,fetchImpl,now});
       growthReview = review;
-      const reviewId = stableId("soro-growth-review", {slot:auditOnly ? "readiness" : slot.key, source:latest.snapshotChecksum});
+      const reviewId = stableId("soro-growth-review", {slot:auditOnly ? "readiness" : slot.key, source:latest.snapshotChecksum,
+        implementation:"finalized_comparison_v1"});
       const stored = await store.create("growth_reviews_v2",reviewId,{...review,id:reviewId,slot:auditOnly ? null : slot.key});
       growth = { reviewId, state:stored.created?"recorded":"existing_review", observation:review.observation.state,
-        metadataCandidates:review.pages.filter(p=>p.state==="metadata_candidate").length, researchLeads:review.researchLeads.length };
+        metadataCandidates:review.pages.filter(p=>p.state==="metadata_candidate").length, researchLeads:review.researchLeads.length,
+        comparablePeriods:review.observation.comparison!==null, externalEvidenceReads:review.independentResearch.requests };
     } catch {
       // These derived reports cannot decide if an existing article slot may run.
       growth = {state:"growth_review_unavailable"};
@@ -130,8 +151,12 @@ export async function runProductionPublisher({ env = process.env, now = new Date
         env.SORO_GROWTH_METADATA==="enabled" && typeof result.writesToWix==="number" &&
         result.writesToWix===0 && result.status==="completed_no_publication") {
       try {
+        // The conventional blog credential must never be reused for static SEO.
+        // This distinct secret is intentionally absent until Wix app approval.
+        const configuration=JSON.parse(await secretValue({projectId,token,name:"elvio-seo-wix-static-app"}));
+        const seoToken=await verifiedWixGrowthAppToken({configuration,siteId:SITE_ID,fetchImpl,now:new Date()});
         websiteMetadata=await runSlotMetadata({enabled:true,killSwitch:effectiveKillSwitch,slot,review:growthReview,store,now,
-          client:wixStaticMetadataClient({credential,fetchImpl}),
+          client:wixStaticMetadataClient({credential:seoToken,fetchImpl}),
           readPublic:path=>readWixPublicMetadata(path,{fetchImpl})});
       } catch {
         websiteMetadata={state:"held_no_retry",reason:"static_metadata_scope_or_public_verification_unavailable"};
